@@ -47,7 +47,8 @@ class RuleEngine:
             return False
 
         if attribute_name == "segment" and operator in _SEGMENT_COMPARERS:
-            if context.identifier is None:
+            # A missing or unreadable member list isn't an empty segment: nothing matches it.
+            if context.identifier is None or not self._is_member_list(clause_value):
                 return False
             # The values are the segment's member list, so every one of them counts.
             is_member = context.identifier in self._context_values(clause_value, context)
@@ -98,6 +99,11 @@ class RuleEngine:
             if target.get("type") is None or target.get("type") == context.type
         ]
         return matching
+
+    def _is_member_list(self, clause_value: Optional[object]) -> bool:
+        """Whether every entry of a segment rule's values can be read as a member."""
+        items = clause_value if isinstance(clause_value, list) else [clause_value]
+        return len(self._to_context_targets(items)) == len(items)
 
     def _to_context_targets(
         self,

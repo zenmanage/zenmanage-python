@@ -236,3 +236,33 @@ def test_segment_without_an_applicable_member_contains_nobody(
 def test_segment_never_matches_a_context_without_an_identifier(comparer: str) -> None:
     rule = _segment_rule(comparer, _MEMBERS)
     assert RuleEngine().evaluate([rule], Context("user")) is None
+
+
+@pytest.mark.parametrize("comparer", ["equal", "in", "notequal", "notin"])
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {},
+        {"values": None},
+        {"values": 7},
+        {"values": [7]},
+        {"values": [{"id": "a"}]},
+        {"values": [{"identifier": "z", "type": "user"}, None]},
+    ],
+    ids=["missing", "null", "number", "number-entry", "no-identifier", "partly-unreadable"],
+)
+def test_segment_without_a_readable_member_list_never_matches(
+    comparer: str, condition: dict
+) -> None:
+    rule = {
+        "criteria": {"selector": "segment", "comparer": comparer, **condition},
+        "value": {"value": {"boolean": True}},
+    }
+    assert RuleEngine().evaluate([rule], Context.single("user", "a")) is None
+
+
+@pytest.mark.parametrize("comparer", ["equal", "notequal", "in", "notin"])
+def test_context_rule_with_an_empty_value_list_never_matches(comparer: str) -> None:
+    rule = _segment_rule(comparer, [])
+    rule["criteria"]["selector"] = "context"
+    assert RuleEngine().evaluate([rule], Context.single("user", "a")) is None
