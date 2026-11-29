@@ -7,6 +7,10 @@ from typing import Callable, Optional, cast
 from .context import Context
 from .types import RuleCondition, RuleContextTarget, RuleData
 
+# Segment comparers, each with whether it matches the segment's members (True) or everyone
+# else (False).
+_SEGMENT_COMPARERS = {"equal": True, "in": True, "notequal": False, "notin": False}
+
 
 class RuleEngine:
     def evaluate(self, rules: list[RuleData], context: Context) -> Optional[RuleData]:
@@ -41,6 +45,13 @@ class RuleEngine:
 
         if not attribute_name or not operator:
             return False
+
+        if attribute_name == "segment" and operator in _SEGMENT_COMPARERS:
+            if context.identifier is None:
+                return False
+            # The values are the segment's member list, so every one of them counts.
+            is_member = context.identifier in self._context_values(clause_value, context)
+            return is_member == _SEGMENT_COMPARERS[operator]
 
         if attribute_name in {"context", "segment"}:
             values = self._context_values(clause_value, context)

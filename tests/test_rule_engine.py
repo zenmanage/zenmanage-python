@@ -1,3 +1,5 @@
+import pytest
+
 from zenmanage import Attribute, Context
 from zenmanage.rule_engine import RuleEngine
 
@@ -174,3 +176,63 @@ def test_negative_operators_with_absent_attribute_match() -> None:
     for op in ("notequal", "notin", "notcontains", "notstartswith", "notendswith"):
         result = engine.evaluate([_rule("missing", op, "x")], context)
         assert result is not None, f"{op} should match absent attr"
+
+
+def _segment_rule(comparer: str, members: list) -> dict:
+    """A segment rule in the flag JSON shape, which lists every member as a value."""
+    return {
+        "criteria": {"selector": "segment", "comparer": comparer, "values": members},
+        "value": {"value": {"boolean": True}},
+    }
+
+
+_MEMBERS = [
+    {"identifier": "a", "type": "user"},
+    {"identifier": "b", "type": "user"},
+    {"identifier": "c", "type": None},
+]
+
+
+@pytest.mark.parametrize("comparer", ["equal", "in"])
+@pytest.mark.parametrize(
+    ("identifier", "expected"), [("a", True), ("b", True), ("c", True), ("z", False)]
+)
+def test_segment_matches_every_member(comparer: str, identifier: str, expected: bool) -> None:
+    rule = _segment_rule(comparer, _MEMBERS)
+    matched = RuleEngine().evaluate([rule], Context.single("user", identifier))
+    assert (matched is not None) is expected
+
+
+@pytest.mark.parametrize("comparer", ["notequal", "notin"])
+@pytest.mark.parametrize(
+    ("identifier", "expected"), [("a", False), ("b", False), ("c", False), ("z", True)]
+)
+def test_negated_segment_matches_only_non_members(
+    comparer: str, identifier: str, expected: bool
+) -> None:
+    rule = _segment_rule(comparer, _MEMBERS)
+    matched = RuleEngine().evaluate([rule], Context.single("user", identifier))
+    assert (matched is not None) is expected
+
+
+@pytest.mark.parametrize(
+    ("comparer", "expected"),
+    [("equal", False), ("in", False), ("notequal", True), ("notin", True)],
+)
+@pytest.mark.parametrize(
+    ("members", "context_type"),
+    [([], "user"), ([{"identifier": "a", "type": "user"}], "organization")],
+    ids=["empty-segment", "member-of-another-type"],
+)
+def test_segment_without_an_applicable_member_contains_nobody(
+    comparer: str, expected: bool, members: list, context_type: str
+) -> None:
+    rule = _segment_rule(comparer, members)
+    matched = RuleEngine().evaluate([rule], Context.single(context_type, "a"))
+    assert (matched is not None) is expected
+
+
+@pytest.mark.parametrize("comparer", ["equal", "in", "notequal", "notin"])
+def test_segment_never_matches_a_context_without_an_identifier(comparer: str) -> None:
+    rule = _segment_rule(comparer, _MEMBERS)
+    assert RuleEngine().evaluate([rule], Context("user")) is None
