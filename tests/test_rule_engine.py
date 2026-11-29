@@ -266,3 +266,19 @@ def test_context_rule_with_an_empty_value_list_never_matches(comparer: str) -> N
     rule = _segment_rule(comparer, [])
     rule["criteria"]["selector"] = "context"
     assert RuleEngine().evaluate([rule], Context.single("user", "a")) is None
+
+
+@pytest.mark.parametrize(
+    ("comparer", "expected"),
+    [("equal", False), ("in", True), ("notequal", True), ("notin", False)],
+)
+def test_context_rule_still_compares_only_the_first_value_for_equal(
+    comparer: str, expected: bool
+) -> None:
+    rule = _segment_rule(
+        comparer,
+        [{"identifier": "z", "type": "user"}, {"identifier": "a", "type": "user"}],
+    )
+    rule["criteria"]["selector"] = "context"
+    matched = RuleEngine().evaluate([rule], Context.single("user", "a"))
+    assert (matched is not None) is expected
