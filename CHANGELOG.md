@@ -9,7 +9,7 @@ All notable changes to this project are documented in this file.
   - `as_number()` returns `0` for a `boolean` or `string` flag. It used to return `1.0` or `0.0` for a boolean, and the parsed number for a numeric string such as `"42"`.
   - A `json` flag already returned `""` from `as_string()` and now also returns `0` from `as_number()`.
   - Values with no recognized wrapper now follow the PHP SDK. `as_number()` treats a bare bool as `0`, and `as_string()` returns `""` for a dict or list. A bare bool becomes `"1"` or `""`, not `"True"` or `"False"`.
-  - To migrate, call the accessor that matches the flag's type, or convert the value yourself, for example `str(flag.as_number())` or `flag.as_bool()`.
+  - To migrate, call the accessor that matches the flag's type, or convert the value yourself, for example `str(flag.get_value())` to keep the old text of a number or boolean, or `float(flag.as_bool())` for a boolean flag as a number.
   - `as_bool()`, `as_json()`, and `is_enabled()` are unchanged.
 
 ## 1.2.2 - 2026-11-29

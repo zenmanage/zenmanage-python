@@ -177,7 +177,7 @@ for flag in zenmanage.flags().all():
 
 A flag's type is `boolean`, `string`, `number`, or `json`. Each type has a matching accessor: `as_bool()`, `as_string()`, `as_number()`, and `as_json()`. `is_enabled()` is for boolean flags.
 
-Calling the wrong accessor never raises and never converts the value. It returns a safe zero value. This is the same table every Zenmanage SDK follows.
+Calling the wrong accessor never raises and never converts the value. `as_string()`, `as_number()`, and `as_json()` return their zero values, and `as_bool()` returns `True` for non-boolean flags. This is the same table every Zenmanage SDK follows.
 
 | Flag type | `as_bool()` | `as_string()` | `as_number()` | `as_json()` |
 | --- | --- | --- | --- | --- |
