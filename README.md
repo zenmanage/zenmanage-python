@@ -173,6 +173,23 @@ for flag in zenmanage.flags().all():
     print(flag.key, flag.get_value())
 ```
 
+## Value Types and Coercion
+
+A flag's type is `boolean`, `string`, `number`, or `json`. Each type has a matching accessor: `as_bool()`, `as_string()`, `as_number()`, and `as_json()`. `is_enabled()` is for boolean flags.
+
+Calling the wrong accessor never raises and never converts the value. `as_string()`, `as_number()`, and `as_json()` return their zero values, and `as_bool()` returns `True` for non-boolean flags. This is the same table every Zenmanage SDK follows.
+
+| Flag type | `as_bool()` | `as_string()` | `as_number()` | `as_json()` |
+| --- | --- | --- | --- | --- |
+| `boolean` | the bool | `""` | `0` | `{}` |
+| `string` | `True` | the string | `0` | `{}` |
+| `number` | `True` | `""` | the number | `{}` |
+| `json` | `True` | `""` | `0` | the dict or list |
+
+`as_bool()` returns `True` for every non-boolean flag, even a number set to `0` or a string set to `""`. Use `is_enabled()` when you mean "is this boolean flag on". It returns `False` for any non-boolean flag.
+
+So a `number` flag set to `42` gives `""` from `as_string()`, and a `string` flag set to `"42"` gives `0` from `as_number()`. Use the accessor that matches the flag's type.
+
 ## Configuration
 
 ```python

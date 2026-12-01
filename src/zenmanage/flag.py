@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Union
+from typing import Mapping, Optional, Union
 
 from .types import FlagData, FlagType, FlagValue, RolloutData, RuleData, TargetData
+
+_TYPED_WRAPPERS = ("boolean", "string", "number", "json")
+
+
+def _has_typed_wrapper(value: Mapping[str, object]) -> bool:
+    return any(key in value for key in _TYPED_WRAPPERS)
 
 
 @dataclass(frozen=True)
@@ -36,34 +42,35 @@ class Flag:
         return bool(next(iter(value.values()), False))
 
     def as_string(self) -> str:
+        # Only recognizes its own wrapper. A boolean, number, or json flag returns
+        # "" instead of a lossy conversion, per the cross-SDK coercion contract.
         value = self.target["value"]["value"]
         if "string" in value:
             return str(value["string"])
-        if "boolean" in value:
-            return str(value["boolean"])
-        if "number" in value:
-            return str(value["number"])
-        if "json" in value:
+        if _has_typed_wrapper(value):
             return ""
+        # Unwrapped value (no recognized wrapper), mirroring the PHP SDK: scalars
+        # are cast to a string, anything else is "".
         first = next(iter(value.values()), "")
-        return str(first)
+        if isinstance(first, bool):
+            return "1" if first else ""
+        if isinstance(first, (int, float, str)):
+            return str(first)
+        return ""
 
     def as_number(self) -> float:
+        # Only recognizes its own wrapper. A boolean, string, or json flag returns
+        # 0 instead of a lossy conversion, per the cross-SDK coercion contract.
         value = self.target["value"]["value"]
         if "number" in value:
             return float(value["number"])
-        if "string" in value:
-            try:
-                return float(value["string"])
-            except (TypeError, ValueError):
-                return 0.0
-        if "boolean" in value:
-            return 1.0 if value["boolean"] else 0.0
-        first = next(iter(value.values()), None)
-        if first is None:
+        if _has_typed_wrapper(value):
             return 0.0
+        # Unwrapped value (no recognized wrapper), mirroring the PHP SDK: only a
+        # number or a numeric string converts. A bool is not numeric.
+        first = next(iter(value.values()), None)
         if isinstance(first, bool):
-            return 1.0 if first else 0.0
+            return 0.0
         if isinstance(first, (int, float, str)):
             try:
                 return float(first)

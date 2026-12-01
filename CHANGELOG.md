@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- **Breaking:** `Flag.as_string()` and `Flag.as_number()` no longer convert between flag types. Calling the wrong accessor now returns the type's zero value, matching the cross-SDK coercion table and the other Zenmanage SDKs. This needs a major version, so the next release is 2.0.0. (ZEN-2294)
+  - `as_string()` returns `""` for a `boolean` or `number` flag. It used to return `"True"`, `"False"`, or the number as text (`"42"`).
+  - `as_number()` returns `0` for a `boolean` or `string` flag. It used to return `1.0` or `0.0` for a boolean, and the parsed number for a numeric string such as `"42"`.
+  - A `json` flag already returned `""` from `as_string()` and now also returns `0` from `as_number()`.
+  - Values with no recognized wrapper now follow the PHP SDK. `as_number()` treats a bare bool as `0`, and `as_string()` returns `""` for a dict or list. A bare bool becomes `"1"` or `""`, not `"True"` or `"False"`.
+  - To migrate, call the accessor that matches the flag's type, or convert the value yourself, for example `str(flag.get_value())` to keep the old text of a number or boolean, or `float(flag.as_bool())` for a boolean flag as a number.
+  - `as_bool()`, `as_json()`, and `is_enabled()` are unchanged.
+
 ## 1.2.2 - 2026-11-29
 
 - Fixed `segment` rules so every member of the segment counts. `equal` matched only the first member, and `notequal` matched every other member of the segment. `notequal` and `notin` now also match when the segment is empty or has no member of the context's type. A rule whose member list is missing or can't be read matches nothing. `context` rules are unchanged.
