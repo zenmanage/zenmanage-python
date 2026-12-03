@@ -46,9 +46,14 @@ class RuleEngine:
         if not attribute_name or not operator:
             return False
 
+        # Without an identifier there's nothing to compare, so not even a negated context or
+        # segment rule matches.
+        if attribute_name in {"context", "segment"} and not context.identifier:
+            return False
+
         if attribute_name == "segment" and operator in _SEGMENT_COMPARERS:
             # A missing or unreadable member list isn't an empty segment: nothing matches it.
-            if context.identifier is None or not self._is_member_list(clause_value):
+            if not self._is_member_list(clause_value):
                 return False
             # The values are the segment's member list, so every one of them counts.
             is_member = context.identifier in self._context_values(clause_value, context)
@@ -57,7 +62,11 @@ class RuleEngine:
         if attribute_name in {"context", "segment"}:
             values = self._context_values(clause_value, context)
             if not values:
-                return False
+                # Targets of other types don't list this context, so notequal and notin match
+                # it. An empty or unreadable target list matches nothing.
+                return operator in ("notequal", "notin") and bool(
+                    self._to_context_targets(clause_value)
+                )
             return self._evaluate_operator([context.identifier or ""], values, operator)
 
         attribute = context.get_attribute(attribute_name)
@@ -86,19 +95,12 @@ class RuleEngine:
         clause_value: Optional[object],
         context: Context,
     ) -> list[str]:
-        if context.identifier is None:
-            return []
-
-        targets = self._to_context_targets(clause_value)
-        if not targets:
-            return []
-
-        matching = [
+        """The identifiers of the targets that apply to the context's type."""
+        return [
             target["identifier"]
-            for target in targets
+            for target in self._to_context_targets(clause_value)
             if target.get("type") is None or target.get("type") == context.type
         ]
-        return matching
 
     def _is_member_list(self, clause_value: Optional[object]) -> bool:
         """Whether every entry of a segment rule's values can be read as a member."""

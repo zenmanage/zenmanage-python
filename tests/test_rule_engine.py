@@ -282,3 +282,145 @@ def test_context_rule_still_compares_only_the_first_value_for_equal(
     rule["criteria"]["selector"] = "context"
     matched = RuleEngine().evaluate([rule], Context.single("user", "a"))
     assert (matched is not None) is expected
+
+
+_NEGATED = ["notequal", "notin", "notcontains", "notstartswith", "notendswith"]
+_ALICE = {"identifier": "alice", "type": "user"}
+_BOB = {"identifier": "bob", "type": "user"}
+
+
+def _matches(selector: str, comparer: str, values: object, context: Context) -> bool:
+    """Evaluate one condition in the flag JSON shape."""
+    criteria = {"selector": selector, "comparer": comparer, "values": values}
+    if selector == "attribute":
+        criteria["selector_subtype"] = "groups"
+    rule = {"criteria": criteria, "value": {"value": {"boolean": True}}}
+    return RuleEngine().evaluate([rule], context) is not None
+
+
+@pytest.mark.parametrize(
+    ("comparer", "values", "expected"),
+    [
+        ("in", ["staff"], True),
+        ("notin", ["staff"], False),
+        ("notin", ["ops"], True),
+        ("notin", ["ops", "beta"], False),
+        ("equal", ["staff"], True),
+        ("equal", ["beta"], True),
+        ("equal", ["ops"], False),
+        ("notequal", ["staff"], False),
+        ("notequal", ["beta"], False),
+        ("notequal", ["ops"], True),
+        ("contains", ["bet"], True),
+        ("notcontains", ["bet"], False),
+        ("notcontains", ["ops"], True),
+        ("startswith", ["be"], True),
+        ("notstartswith", ["be"], False),
+        ("notstartswith", ["op"], True),
+        ("endswith", ["ta"], True),
+        ("notendswith", ["ta"], False),
+        ("notendswith", ["ps"], True),
+    ],
+)
+def test_attribute_rules_consider_every_context_value(
+    comparer: str, values: list, expected: bool
+) -> None:
+    context = Context.single("user", "u-1")
+    context.add_attribute(Attribute.from_strings("groups", ["staff", "beta"]))
+    assert _matches("attribute", comparer, values, context) is expected
+
+
+@pytest.mark.parametrize(
+    ("comparer", "expected"),
+    [(comparer, True) for comparer in [*_NEGATED, "isnull"]]
+    + [
+        (comparer, False)
+        for comparer in [
+            "equal", "in", "contains", "startswith", "endswith", "gt", "gte", "lt", "lte", "notnull"
+        ]
+    ],
+)
+@pytest.mark.parametrize("present", [False, True], ids=["missing", "empty-value-list"])
+def test_attribute_rules_without_attribute_values(
+    present: bool, comparer: str, expected: bool
+) -> None:
+    context = Context.single("user", "u-1")
+    if present:
+        context.add_attribute(Attribute.from_strings("groups", []))
+    assert _matches("attribute", comparer, ["1"], context) is expected
+
+
+@pytest.mark.parametrize(
+    ("targets", "context_type", "identifier", "listed", "negated"),
+    [
+        ([_ALICE], "user", "alice", True, False),
+        ([_ALICE], "user", "bob", False, True),
+        ([_ALICE], "organization", "acme", False, True),
+        ([_ALICE], "organization", "alice", False, True),
+        ([_ALICE], "user", None, False, False),
+        ([_ALICE], "user", "", False, False),
+        ([_ALICE], "organization", "", False, False),
+        ([], "user", "alice", False, False),
+        ([], "user", "", False, False),
+        (None, "user", "alice", False, False),
+        ([{"id": "alice"}, 7, None], "user", "alice", False, False),
+        ([{"identifier": "alice", "type": None}], "organization", "alice", True, False),
+        ([_ALICE, _BOB], "user", "carol", False, True),
+    ],
+    ids=[
+        "listed",
+        "not-listed",
+        "no-applicable-target",
+        "listed-identifier-of-another-type",
+        "no-identifier",
+        "empty-identifier",
+        "empty-identifier-and-no-applicable-target",
+        "empty-targets",
+        "empty-targets-and-empty-identifier",
+        "missing-targets",
+        "unreadable-targets",
+        "untyped-target",
+        "none-of-several",
+    ],
+)
+@pytest.mark.parametrize("comparer", ["equal", "in", "notequal", "notin"])
+def test_context_rules(
+    comparer: str,
+    targets: object,
+    context_type: str,
+    identifier: str,
+    listed: bool,
+    negated: bool,
+) -> None:
+    context = Context(context_type, identifier=identifier)
+    expected = negated if comparer.startswith("not") else listed
+    assert _matches("context", comparer, targets, context) is expected
+
+
+@pytest.mark.parametrize("identifier", ["alice", "bob"])
+def test_negated_in_never_matches_a_listed_context(identifier: str) -> None:
+    context = Context.single("user", identifier)
+    assert _matches("context", "in", [_ALICE, _BOB], context) is True
+    assert _matches("context", "notin", [_ALICE, _BOB], context) is False
+
+
+@pytest.mark.parametrize(
+    "comparer",
+    ["contains", "notcontains", "startswith", "notstartswith", "endswith", "notendswith"],
+)
+@pytest.mark.parametrize(
+    ("context_type", "identifier"), [("organization", "acme"), ("user", ""), ("user", None)]
+)
+def test_other_context_comparers_need_an_identifier_and_an_applicable_target(
+    comparer: str, context_type: str, identifier: str
+) -> None:
+    context = Context(context_type, identifier=identifier)
+    assert _matches("context", comparer, [_ALICE], context) is False
+
+
+@pytest.mark.parametrize("comparer", ["equal", "in", "notequal", "notin", "notcontains"])
+@pytest.mark.parametrize("members", [[_ALICE], []], ids=["members", "empty-segment"])
+def test_segment_never_matches_a_context_with_an_empty_identifier(
+    comparer: str, members: list
+) -> None:
+    assert _matches("segment", comparer, members, Context.single("user", "")) is False
