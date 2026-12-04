@@ -2,12 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 2.0.0 - 2026-12-04
 
 - Fixed negated `context` and `segment` rules to be the exact opposite of their positive form whenever there is something to compare. Some flags will evaluate differently after upgrading. (ZEN-2318)
   - `notequal` and `notin` `context` rules now match a context when none of the listed targets applies to its type, for example an organization checked against a list of users. They used to match nothing in that case. A rule whose target list is empty or can't be read still matches nothing.
   - A context whose identifier is `""` is now treated like a context with no identifier: it matches no `context` or `segment` rule. Negated rules used to match it.
-- **Breaking:** `Flag.as_string()` and `Flag.as_number()` no longer convert between flag types. Calling the wrong accessor now returns the type's zero value, matching the cross-SDK coercion table and the other Zenmanage SDKs. This needs a major version, so the next release is 2.0.0. (ZEN-2294)
+- **Breaking:** `Flag.as_string()` and `Flag.as_number()` no longer convert between flag types. Calling the wrong accessor now returns the type's zero value, matching the cross-SDK coercion table and the other Zenmanage SDKs. (ZEN-2294)
   - `as_string()` returns `""` for a `boolean` or `number` flag. It used to return `"True"`, `"False"`, or the number as text (`"42"`).
   - `as_number()` returns `0` for a `boolean` or `string` flag. It used to return `1.0` or `0.0` for a boolean, and the parsed number for a numeric string such as `"42"`.
   - A `json` flag already returned `""` from `as_string()` and now also returns `0` from `as_number()`.
