@@ -20,6 +20,10 @@ RULES_PATH = "/v1/flag-json"
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 0.1
 REQUEST_TIMEOUT_SECONDS = 10
+USAGE_TIMEOUT_SECONDS = 5
+FLUSH_TIMEOUT_SECONDS = 10.0
+MAX_CONCURRENT_USAGE_REPORTS = 8
+MAX_PENDING_USAGE_REPORTS = 10_000
 
 
 class AsyncApiClient:
@@ -35,6 +39,11 @@ class AsyncApiClient:
         self.enable_usage_reporting = enable_usage_reporting
         self.logger = logger
         self.client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
+
+        # Tasks and the semaphore belong to one event loop, so they are made on first use.
+        self._usage_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._usage_slots: Optional[asyncio.Semaphore] = None
+        self._usage_tasks: set[asyncio.Task[None]] = set()
 
         self.headers = {
             "Accept": "application/json",
@@ -92,6 +101,7 @@ class AsyncApiClient:
         context: Optional[Context] = None,
         default_value: Optional[FlagValue] = None,
     ) -> None:
+        """Start a usage report. It is sent in the background and never raises."""
         if not self.enable_usage_reporting:
             self._debug("Usage reporting disabled")
             return
@@ -103,7 +113,7 @@ class AsyncApiClient:
         if default_value is not None:
             try:
                 headers["X-ZEN-DEFAULT-VALUE"] = json.dumps({key: default_value})
-            except TypeError as error:
+            except (TypeError, ValueError) as error:
                 self._debug(
                     "Failed to serialize default value",
                     extra={"key": key, "error": str(error)},
@@ -111,10 +121,38 @@ class AsyncApiClient:
 
         url = f"{self.base_url}/v1/flags/{quote(key, safe='')}/usage"
 
-        try:
-            await self.client.post(url, headers=headers)
-        except httpx.HTTPError as error:
-            self._debug("Failed to report usage", extra={"key": key, "error": str(error)})
+        loop = asyncio.get_running_loop()
+        if loop is not self._usage_loop or self._usage_slots is None:
+            self._usage_loop = loop
+            self._usage_slots = asyncio.Semaphore(MAX_CONCURRENT_USAGE_REPORTS)
+            self._usage_tasks = set()
+
+        # A stalled API must not grow this without limit.
+        if len(self._usage_tasks) >= MAX_PENDING_USAGE_REPORTS:
+            self._debug("Usage report dropped", extra={"key": key})
+            return
+
+        # The headers are built above, so a context changed after this call can't change the report.
+        task = loop.create_task(self._send_usage(key, url, headers, self._usage_slots))
+        self._usage_tasks.add(task)
+        task.add_done_callback(self._usage_tasks.discard)
+
+    async def flush_usage(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> bool:
+        """Wait for the reports started so far. False means ``timeout`` seconds passed first."""
+        if asyncio.get_running_loop() is not self._usage_loop or not self._usage_tasks:
+            return True
+        _, unfinished = await asyncio.wait(set(self._usage_tasks), timeout=timeout)
+        return not unfinished
+
+    async def _send_usage(
+        self, key: str, url: str, headers: dict[str, str], slots: asyncio.Semaphore
+    ) -> None:
+        # The limit leaves connections in the pool for rules requests.
+        async with slots:
+            try:
+                await self.client.post(url, headers=headers, timeout=USAGE_TIMEOUT_SECONDS)
+            except Exception as error:
+                self._debug("Failed to report usage", extra={"key": key, "error": str(error)})
 
     async def _get_cdn_rules_url(self) -> str:
         url = f"{self.base_url}{RULES_PATH}"
@@ -144,7 +182,12 @@ class AsyncApiClient:
 
         return cdn + path
 
-    async def aclose(self) -> None:
+    async def aclose(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
+        if not await self.flush_usage(timeout):
+            unfinished = set(self._usage_tasks)
+            for task in unfinished:
+                task.cancel()
+            await asyncio.gather(*unfinished, return_exceptions=True)
         await self.client.aclose()
 
     def _is_valid_metadata_response(self, data: Any) -> bool:

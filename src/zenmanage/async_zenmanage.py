@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from .async_api_client import AsyncApiClient
+from typing import Optional
+
+from .async_api_client import FLUSH_TIMEOUT_SECONDS, AsyncApiClient
 from .async_flag_manager import AsyncFlagManager
 from .cache import Cache, FileSystemCache, InMemoryCache, NullCache
 from .config import Config
@@ -33,8 +35,9 @@ class AsyncZenmanage:
     def flags(self) -> AsyncFlagManager:
         return self._flag_manager
 
-    async def aclose(self) -> None:
-        await self._api_client.aclose()
+    async def aclose(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
+        """Finish the usage reports being sent, waiting up to ``timeout`` seconds, and close."""
+        await self._api_client.aclose(timeout)
 
     def _create_cache(self, config: Config) -> Cache:
         if config.custom_cache is not None:

@@ -130,6 +130,7 @@ def test_report_usage_sends_api_key_header() -> None:
     client = ApiClient("srv_test", session=session)
 
     client.report_usage("new-ui")
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert session.last_post_headers["X-ZEN-API-KEY"] == "srv_test"
@@ -141,6 +142,7 @@ def test_report_usage_with_context_header() -> None:
 
     context = Context.single("user", "user-1")
     client.report_usage("new-ui", context)
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert "X-ZEN-CONTEXT" in session.last_post_headers
@@ -151,6 +153,7 @@ def test_report_usage_without_context_header_for_anonymous() -> None:
     client = ApiClient("srv_test", session=session)
 
     client.report_usage("new-ui", Context("anonymous"))
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert "X-ZEN-CONTEXT" not in session.last_post_headers
@@ -160,6 +163,7 @@ def test_report_usage_disabled() -> None:
     session = FakeSession([])
     client = ApiClient("srv_test", session=session, enable_usage_reporting=False)
     client.report_usage("new-ui", Context.single("user", "u-1"))
+    assert client.flush_usage()
     assert session.last_post_headers is None
 
 
@@ -169,6 +173,7 @@ def test_report_usage_ignores_errors() -> None:
 
     # no exception
     client.report_usage("new-ui")
+    assert client.flush_usage()
 
 
 def test_get_rules_rejects_http_cdn_url() -> None:
@@ -186,6 +191,7 @@ def test_report_usage_sends_default_value_header() -> None:
     client = ApiClient("srv_test", session=session)
 
     client.report_usage("new-ui", None, True)
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert json.loads(session.last_post_headers["X-ZEN-DEFAULT-VALUE"]) == {"new-ui": True}
@@ -196,6 +202,7 @@ def test_report_usage_sends_non_bool_default_value_header() -> None:
     client = ApiClient("srv_test", session=session)
 
     client.report_usage("num-flag", None, 42)
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert json.loads(session.last_post_headers["X-ZEN-DEFAULT-VALUE"]) == {"num-flag": 42}
@@ -206,6 +213,7 @@ def test_report_usage_omits_default_value_header_when_not_provided() -> None:
     client = ApiClient("srv_test", session=session)
 
     client.report_usage("new-ui")
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert "X-ZEN-DEFAULT-VALUE" not in session.last_post_headers
@@ -217,6 +225,7 @@ def test_report_usage_skips_default_value_header_on_serialization_failure() -> N
 
     # object() is not JSON-serializable; the header should be dropped, not raise.
     client.report_usage("new-ui", None, object())  # type: ignore[arg-type]
+    assert client.flush_usage()
 
     assert session.last_post_headers is not None
     assert "X-ZEN-DEFAULT-VALUE" not in session.last_post_headers
@@ -228,6 +237,7 @@ def test_report_usage_url_encodes_flag_key() -> None:
     client = ApiClient("srv_test", session=session)
 
     client.report_usage("flag/with/slashes")
+    assert client.flush_usage()
 
     assert session.last_post_url is not None
     assert "flag%2Fwith%2Fslashes" in session.last_post_url

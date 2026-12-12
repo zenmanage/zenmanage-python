@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from .api_client import ApiClient
+from typing import Optional
+
+from .api_client import FLUSH_TIMEOUT_SECONDS, ApiClient
 from .cache import Cache, FileSystemCache, InMemoryCache, NullCache
 from .config import Config
 from .errors import ConfigurationError
@@ -21,6 +23,7 @@ class Zenmanage:
             enable_usage_reporting=config.enable_usage_reporting,
         )
 
+        self._api_client = api_client
         self._flag_manager = FlagManager(
             api_client=api_client,
             cache=cache,
@@ -31,6 +34,10 @@ class Zenmanage:
 
     def flags(self) -> FlagManager:
         return self._flag_manager
+
+    def close(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
+        """Finish the queued usage reports, waiting up to ``timeout`` seconds, and close."""
+        self._api_client.close(timeout)
 
     def _create_cache(self, config: Config) -> Cache:
         if config.custom_cache is not None:
