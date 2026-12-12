@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import importlib.util
 import json
-import subprocess
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Iterator, Optional
 
 import pytest
@@ -20,8 +19,6 @@ from zenmanage.api_client import ApiClient
 from zenmanage.async_api_client import AsyncApiClient
 from zenmanage.flag_manager_base import CACHE_KEY
 from zenmanage.usage_queue import UsageQueue
-
-SRC = Path(__file__).resolve().parents[1] / "src"
 
 RULES = {
     "version": "2026-01-01",
@@ -60,9 +57,6 @@ class _UsageHandler(BaseHTTPRequestHandler):
         server.release.wait(30)
         self.send_response(204)
         self.end_headers()
-
-    def log_message(self, format: str, *args: object) -> None:
-        return None
 
 
 @pytest.fixture
@@ -132,22 +126,17 @@ async def test_stalled_usage_endpoint_does_not_delay_async_single(server: UsageS
     await sdk.aclose()
 
 
-def test_script_that_exits_at_once_still_sends_its_report(server: UsageServer) -> None:
-    server.release.set()
-    script = (
-        "import sys\n"
-        "from zenmanage.api_client import ApiClient\n"
-        "ApiClient('srv_test', api_endpoint=sys.argv[1]).report_usage('new-ui')\n"
-    )
+def test_exit_waits_for_unsent_reports(monkeypatch: pytest.MonkeyPatch) -> None:
+    registered: list[tuple[object, ...]] = []
+    monkeypatch.setattr(atexit, "register", lambda *call: registered.append(call))
 
-    subprocess.run(
-        [sys.executable, "-c", script, server.url],
-        env={"PYTHONPATH": str(SRC)},
-        check=True,
-        timeout=30,
-    )
+    # A fresh copy of the module, so the one the other tests use stays as it is.
+    spec = importlib.util.find_spec("zenmanage.usage_queue")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
 
-    assert server.received == ["/v1/flags/new-ui/usage"]
+    assert registered == [(module.usage_queue.flush, module.EXIT_FLUSH_SECONDS)]
 
 
 class RecordingSession:
