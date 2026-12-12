@@ -130,6 +130,7 @@ async def test_report_usage_sends_api_key_header() -> None:
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("new-ui")
+    assert await api.flush_usage()
 
     assert client.last_post_headers is not None
     assert client.last_post_headers["X-ZEN-API-KEY"] == "srv_test"
@@ -140,6 +141,7 @@ async def test_report_usage_with_context_header() -> None:
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("new-ui", Context.single("user", "u-1"))
+    assert await api.flush_usage()
 
     assert client.last_post_headers is not None
     assert "X-ZEN-CONTEXT" in client.last_post_headers
@@ -150,6 +152,7 @@ async def test_report_usage_disabled() -> None:
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client, enable_usage_reporting=False)
     await api.report_usage("new-ui")
+    assert await api.flush_usage()
     assert client.last_post_headers is None
 
 
@@ -158,6 +161,7 @@ async def test_report_usage_anonymous_context_omits_header() -> None:
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("new-ui", Context("anonymous"))
+    assert await api.flush_usage()
     assert client.last_post_headers is not None
     assert "X-ZEN-CONTEXT" not in client.last_post_headers
 
@@ -167,6 +171,7 @@ async def test_report_usage_network_error_is_ignored() -> None:
     client = FakeAsyncClient([], post_error=httpx.HTTPError("boom"))
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("new-ui", Context.single("user", "u-1"))
+    assert await api.flush_usage()
 
 
 @pytest.mark.asyncio
@@ -174,6 +179,7 @@ async def test_report_usage_sends_default_value_header() -> None:
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("new-ui", None, True)
+    assert await api.flush_usage()
 
     assert client.last_post_headers is not None
     assert json.loads(client.last_post_headers["X-ZEN-DEFAULT-VALUE"]) == {"new-ui": True}
@@ -184,6 +190,7 @@ async def test_report_usage_sends_non_bool_default_value_header() -> None:
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("num-flag", None, 42)
+    assert await api.flush_usage()
 
     assert client.last_post_headers is not None
     assert json.loads(client.last_post_headers["X-ZEN-DEFAULT-VALUE"]) == {"num-flag": 42}
@@ -194,6 +201,7 @@ async def test_report_usage_omits_default_value_header_when_not_provided() -> No
     client = FakeAsyncClient([])
     api = AsyncApiClient("srv_test", client=client)
     await api.report_usage("new-ui")
+    assert await api.flush_usage()
 
     assert client.last_post_headers is not None
     assert "X-ZEN-DEFAULT-VALUE" not in client.last_post_headers
@@ -206,6 +214,7 @@ async def test_report_usage_skips_default_value_header_on_serialization_failure(
 
     # object() is not JSON-serializable; the header should be dropped, not raise.
     await api.report_usage("new-ui", None, object())  # type: ignore[arg-type]
+    assert await api.flush_usage()
 
     assert client.last_post_headers is not None
     assert "X-ZEN-DEFAULT-VALUE" not in client.last_post_headers
@@ -237,6 +246,7 @@ async def test_report_usage_url_encodes_flag_key() -> None:
     api = AsyncApiClient("srv_test", client=client)
 
     await api.report_usage("flag/with/slashes")
+    assert await api.flush_usage()
 
     assert client.last_post_url is not None
     assert "flag%2Fwith%2Fslashes" in client.last_post_url

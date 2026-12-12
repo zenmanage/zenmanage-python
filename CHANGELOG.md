@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 2.1.0 - 2026-12-12
+
+- Fixed usage reports delaying evaluations. `single()` and `report_usage()` waited for the report, up to 10 seconds when the API was slow. Reports are now sent in the background, with a 5-second timeout. (ZEN-2551)
+- Added `flush_usage()` on both flag managers, `Zenmanage.close()`, and a `timeout` argument to `AsyncZenmanage.aclose()`, to wait for reports still being sent. The sync client also waits up to 5 seconds for them when the program exits.
+- Call `await zenmanage.aclose()` (or `await zenmanage.flags().flush_usage()`) before your event loop ends, or the async client's last reports are lost.
+
 ## 2.0.0 - 2026-12-04
 
 - Fixed negated `context` and `segment` rules to be the exact opposite of their positive form whenever there is something to compare. Some flags will evaluate differently after upgrading. (ZEN-2318)

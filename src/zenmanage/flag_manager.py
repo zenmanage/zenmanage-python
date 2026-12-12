@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from .api_client import ApiClient
+from .api_client import FLUSH_TIMEOUT_SECONDS, ApiClient
 from .cache import Cache
 from .context import Context
 from .errors import EvaluationError, FetchRulesError, InvalidRulesError
@@ -63,6 +63,14 @@ class FlagManager(BaseFlagManager):
         default_value: Optional[FlagValue] = None,
     ) -> None:
         self._api_client.report_usage(key, context, default_value)
+
+    def flush_usage(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> bool:
+        """Wait for unsent usage reports. False means ``timeout`` seconds passed first.
+
+        Reports go out in the background, so call this (or ``Zenmanage.close()``) before a
+        process ends without running its exit handlers, such as a ``multiprocessing`` worker.
+        """
+        return self._api_client.flush_usage(timeout)
 
     def refresh_rules(self) -> None:
         """Reload flags from the API into this instance only.

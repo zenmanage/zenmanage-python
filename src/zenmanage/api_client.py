@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from typing import Optional, cast
 from urllib.parse import quote
 
@@ -13,6 +14,7 @@ from ._version import SDK_VERSION
 from .context import Context
 from .errors import FetchRulesError, InvalidRulesError
 from .types import FlagValue, Logger, RulesResponse
+from .usage_queue import usage_queue
 
 CLIENT_AGENT = "zenmanage-python"
 DEFAULT_API_ENDPOINT = "https://api.zenmanage.com"
@@ -20,6 +22,8 @@ RULES_PATH = "/v1/flag-json"
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 0.1
 REQUEST_TIMEOUT_SECONDS = 10
+USAGE_TIMEOUT_SECONDS = 5
+FLUSH_TIMEOUT_SECONDS = 10.0
 
 
 class ApiClient:
@@ -93,6 +97,7 @@ class ApiClient:
         context: Optional[Context] = None,
         default_value: Optional[FlagValue] = None,
     ) -> None:
+        """Queue a usage report. It is sent in the background and never raises."""
         if not self.enable_usage_reporting:
             self._debug("Usage reporting disabled")
             return
@@ -104,7 +109,7 @@ class ApiClient:
         if default_value is not None:
             try:
                 headers["X-ZEN-DEFAULT-VALUE"] = json.dumps({key: default_value})
-            except TypeError as error:
+            except (TypeError, ValueError) as error:
                 self._debug(
                     "Failed to serialize default value",
                     extra={"key": key, "error": str(error)},
@@ -112,9 +117,22 @@ class ApiClient:
 
         url = f"{self.base_url}/v1/flags/{quote(key, safe='')}/usage"
 
+        # The headers are built above, so a context changed after this call can't change the report.
+        if not usage_queue.submit(self, partial(self._send_usage, key, url, headers)):
+            self._debug("Usage report dropped", extra={"key": key})
+
+    def flush_usage(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> bool:
+        """Wait for queued usage reports. False means ``timeout`` seconds passed first."""
+        return usage_queue.flush(timeout, self)
+
+    def close(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
+        self.flush_usage(timeout)
+        self.session.close()
+
+    def _send_usage(self, key: str, url: str, headers: dict[str, str]) -> None:
         try:
-            self.session.post(url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
-        except requests.RequestException as error:
+            self.session.post(url, headers=headers, timeout=USAGE_TIMEOUT_SECONDS)
+        except Exception as error:
             self._debug("Failed to report usage", extra={"key": key, "error": str(error)})
 
     def _get_cdn_rules_url(self) -> str:

@@ -74,6 +74,8 @@ Remember to close the async client on shutdown:
 await zenmanage.aclose()
 ```
 
+`aclose()` also finishes the [usage reports](#usage-reporting) still being sent.
+
 ### Roll Out a New Feature Gradually
 
 ```python
@@ -172,6 +174,26 @@ new_ui = flag_manager.single("new-ui").as_bool()
 for flag in zenmanage.flags().all():
     print(flag.key, flag.get_value())
 ```
+
+## Usage reporting
+
+Each `single()` call reports the flag key, your context and your default, so Zenmanage can show which flags are in use. Reports are sent in the background, with a 5-second timeout, and never delay or fail an evaluation.
+
+The sync client sends them on background threads, and a program that exits normally waits up to 5 seconds for the ones still unsent. The async client sends them as tasks on your event loop, so close it before the loop ends, or the last reports are lost:
+
+```python
+await zenmanage.aclose()  # async client
+zenmanage.close()         # sync client
+```
+
+To wait for the reports and keep using the client, call `flush_usage()`. Do this in a `multiprocessing` worker, or any process that ends without running its exit handlers:
+
+```python
+zenmanage.flags().flush_usage()        # sync client
+await zenmanage.flags().flush_usage()  # async client
+```
+
+Both wait up to 10 seconds by default and return `False` if reports are still unsent. While the API is slow, up to 10,000 reports wait their turn and any beyond that are dropped. Turn reporting off with `with_usage_reporting(False)`.
 
 ## Value Types and Coercion
 

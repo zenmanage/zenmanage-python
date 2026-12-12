@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
-from .async_api_client import AsyncApiClient
+from .async_api_client import FLUSH_TIMEOUT_SECONDS, AsyncApiClient
 from .cache import Cache
 from .context import Context
 from .errors import EvaluationError, FetchRulesError, InvalidRulesError
@@ -65,6 +65,14 @@ class AsyncFlagManager(BaseFlagManager):
         default_value: Optional[FlagValue] = None,
     ) -> None:
         await self._api_client.report_usage(key, context, default_value)
+
+    async def flush_usage(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> bool:
+        """Wait for unsent usage reports. False means ``timeout`` seconds passed first.
+
+        Reports go out as background tasks, so call this (or ``AsyncZenmanage.aclose()``) before
+        the event loop ends.
+        """
+        return await self._api_client.flush_usage(timeout)
 
     async def refresh_rules(self) -> None:
         """Reload flags from the API into this instance only.
