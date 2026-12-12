@@ -139,6 +139,35 @@ def test_exit_waits_for_unsent_reports(monkeypatch: pytest.MonkeyPatch) -> None:
     assert registered == [(module.usage_queue.flush, module.EXIT_FLUSH_SECONDS)]
 
 
+def test_flush_waits_only_for_the_client_that_asks() -> None:
+    queue = UsageQueue()
+    release = threading.Event()
+    queue.submit("stalled", lambda: release.wait(5))
+    queue.submit("healthy", lambda: None)
+
+    assert queue.flush(5, "healthy")
+    assert not queue.flush(0.05, "stalled")
+    assert not queue.flush(0.05)
+
+    release.set()
+    assert queue.flush(5)
+
+
+def test_close_gives_up_on_time_and_the_report_still_goes_out(server: UsageServer) -> None:
+    sdk = Zenmanage(_builder(server.url).build())
+    for _ in range(12):
+        sdk.flags().single("new-ui")
+
+    started = time.monotonic()
+    sdk.close(0.05)
+    assert time.monotonic() - started < 1
+
+    # Eight were on the wire and four still queued when the session closed.
+    server.release.set()
+    assert sdk.flags().flush_usage() is True
+    assert len(server.received) == 12
+
+
 class RecordingSession:
     def __init__(self, error: Optional[Exception] = None) -> None:
         self.error = error
@@ -191,11 +220,11 @@ def test_usage_queue_is_bounded() -> None:
         started.set()
         release.wait(5)
 
-    assert queue.submit(blocked)
+    assert queue.submit("a", blocked)
     assert started.wait(5)
-    assert queue.submit(lambda: sent.append(1))
-    assert queue.submit(lambda: sent.append(2))
-    assert not queue.submit(lambda: sent.append(3))
+    assert queue.submit("a", lambda: sent.append(1))
+    assert queue.submit("a", lambda: sent.append(2))
+    assert not queue.submit("a", lambda: sent.append(3))
 
     release.set()
     assert queue.flush(5)
@@ -211,7 +240,7 @@ def test_usage_queue_drops_the_report_when_no_thread_can_start(
     queue = UsageQueue()
     monkeypatch.setattr(threading.Thread, "start", refuse)
 
-    assert not queue.submit(lambda: None)
+    assert not queue.submit("a", lambda: None)
     assert queue.flush(0)
 
 
@@ -219,12 +248,12 @@ def test_usage_queue_starts_over_in_a_forked_process(monkeypatch: pytest.MonkeyP
     queue = UsageQueue(max_workers=1)
     release = threading.Event()
     sent: list[str] = []
-    queue.submit(lambda: release.wait(5))
-    queue.submit(lambda: sent.append("parent"))
+    queue.submit("a", lambda: release.wait(5))
+    queue.submit("a", lambda: sent.append("parent"))
 
     # The child has the parent's queue and worker count, but none of its threads.
     monkeypatch.setattr("zenmanage.usage_queue.os.getpid", lambda: -1)
-    assert queue.submit(lambda: sent.append("child"))
+    assert queue.submit("a", lambda: sent.append("child"))
     assert queue.flush(5)
     assert sent == ["child"]
 
@@ -264,6 +293,21 @@ async def test_async_usage_reports_are_limited(monkeypatch: pytest.MonkeyPatch) 
     client.release.set()
     assert await api.flush_usage() is True
     assert client.finished == 3
+
+
+@pytest.mark.asyncio
+async def test_aclose_stops_reports_started_while_it_waits() -> None:
+    client = StalledAsyncClient()
+    api = AsyncApiClient("srv_test", client=client)  # type: ignore[arg-type]
+    await api.report_usage("new-ui")
+
+    closing = asyncio.create_task(api.aclose(0.2))
+    await asyncio.sleep(0.05)
+    await api.report_usage("new-ui")
+    await asyncio.wait_for(closing, 5)
+
+    assert client.closed
+    assert not api._usage_tasks
 
 
 @pytest.mark.asyncio

@@ -118,12 +118,12 @@ class ApiClient:
         url = f"{self.base_url}/v1/flags/{quote(key, safe='')}/usage"
 
         # The headers are built above, so a context changed after this call can't change the report.
-        if not usage_queue.submit(partial(self._send_usage, key, url, headers)):
+        if not usage_queue.submit(self, partial(self._send_usage, key, url, headers)):
             self._debug("Usage report dropped", extra={"key": key})
 
     def flush_usage(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> bool:
         """Wait for queued usage reports. False means ``timeout`` seconds passed first."""
-        return usage_queue.flush(timeout)
+        return usage_queue.flush(timeout, self)
 
     def close(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
         self.flush_usage(timeout)

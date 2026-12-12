@@ -21,7 +21,9 @@ class _State:
     def __init__(self) -> None:
         self.pid = os.getpid()
         self.condition = threading.Condition()
-        self.pending: deque[Callable[[], None]] = deque()
+        self.pending: deque[tuple[object, Callable[[], None]]] = deque()
+        # Reports queued or being sent, for each client that has any.
+        self.unsent: dict[object, int] = {}
         self.workers = 0
 
 
@@ -33,13 +35,13 @@ class UsageQueue:
         self._max_pending = max_pending
         self._state = _State()
 
-    def submit(self, send: Callable[[], None]) -> bool:
+    def submit(self, owner: object, send: Callable[[], None]) -> bool:
         """Queue ``send``. False means it was dropped: the queue is full, or no thread can start."""
         state = self._current_state()
         with state.condition:
             if len(state.pending) >= self._max_pending:
                 return False
-            state.pending.append(send)
+            state.pending.append((owner, send))
 
             if state.workers < self._max_workers:
                 worker = threading.Thread(
@@ -54,13 +56,21 @@ class UsageQueue:
                         return False
                 else:
                     state.workers += 1
+            state.unsent[owner] = state.unsent.get(owner, 0) + 1
         return True
 
-    def flush(self, timeout: Optional[float]) -> bool:
-        """Wait until every queued report is sent. False means ``timeout`` seconds passed first."""
+    def flush(self, timeout: Optional[float], owner: object = None) -> bool:
+        """Wait until the reports of ``owner``, or of every client, are sent.
+
+        False means ``timeout`` seconds passed first.
+        """
         state = self._current_state()
+
+        def sent() -> bool:
+            return not state.unsent if owner is None else owner not in state.unsent
+
         with state.condition:
-            return state.condition.wait_for(lambda: state.workers == 0, timeout)
+            return state.condition.wait_for(sent, timeout)
 
     def _current_state(self) -> _State:
         state = self._state
@@ -73,12 +83,16 @@ class UsageQueue:
             with state.condition:
                 if not state.pending:
                     state.workers -= 1
-                    state.condition.notify_all()
                     return
-                send = state.pending.popleft()
+                owner, send = state.pending.popleft()
             # A report that fails must not take its worker with it.
             with contextlib.suppress(Exception):
                 send()
+            with state.condition:
+                state.unsent[owner] -= 1
+                if not state.unsent[owner]:
+                    del state.unsent[owner]
+                    state.condition.notify_all()
 
 
 # Shared by every client, so making clients can't pile up threads.

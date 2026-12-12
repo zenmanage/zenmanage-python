@@ -183,7 +183,9 @@ class AsyncApiClient:
         return cdn + path
 
     async def aclose(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
-        if not await self.flush_usage(timeout):
+        await self.flush_usage(timeout)
+        # What is left ran out of time, or was started while this waited.
+        if asyncio.get_running_loop() is self._usage_loop:
             unfinished = set(self._usage_tasks)
             for task in unfinished:
                 task.cancel()
