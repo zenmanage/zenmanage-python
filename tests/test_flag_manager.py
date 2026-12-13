@@ -6,6 +6,7 @@ from typing import Optional
 import pytest
 
 from zenmanage import Attribute, Context, DefaultsCollection
+from zenmanage.api_client import ApiClient
 from zenmanage.errors import EvaluationError, FetchRulesError, InvalidRulesError
 from zenmanage.flag_manager import FlagManager
 from zenmanage.rule_engine import RuleEngine
@@ -433,3 +434,23 @@ def test_single_logs_warning_when_rules_fetch_fails() -> None:
 
     assert len(logger.warnings) == 1
     assert "unreachable environment" in logger.warnings[0][0] % logger.warnings[0][1:]
+
+
+class RejectingSession:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        self.get_count = 0
+
+    def get(self, *args: object, **kwargs: object) -> "RejectingSession":
+        self.get_count += 1
+        return self
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_single_serves_default_after_one_rejected_rules_request(status: int) -> None:
+    session = RejectingSession(status)
+    api = ApiClient("srv_test", session=session, enable_usage_reporting=False)
+    manager = FlagManager(api, StubCache(), RuleEngine(), 300)
+
+    assert manager.single("new-ui", True).as_bool() is True
+    assert session.get_count == 1
