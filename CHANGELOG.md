@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 ## Unreleased
 
 - Fixed rules requests that answer 401, 403 or 404 being retried. The SDK made 3 requests; it now makes one, then uses your defaults. 429, 5xx and network errors still get 3 attempts. (ZEN-2550)
-- Fixed `FetchRulesError.status_code` being `None` after the last attempt. It now holds that attempt's HTTP status, if it got one.
+- Fixed `FetchRulesError.status_code` being `None` after the last attempt. It now holds that attempt's HTTP error status. It stays `None` when there was none, such as a network error or an unreadable response.
 
 ## 2.1.0 - 2026-12-12
 

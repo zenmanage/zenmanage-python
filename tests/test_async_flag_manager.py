@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from zenmanage.async_api_client import AsyncApiClient
 from zenmanage.async_flag_manager import AsyncFlagManager
 from zenmanage.context import Context
 from zenmanage.defaults_collection import DefaultsCollection
@@ -485,3 +486,25 @@ async def test_async_single_logs_warning_when_rules_fetch_fails() -> None:
 
     assert len(logger.warnings) == 1
     assert "unreachable environment" in logger.warnings[0][0] % logger.warnings[0][1:]
+
+
+class RejectingAsyncClient:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        self.get_count = 0
+
+    async def get(self, *args: object, **kwargs: object) -> "RejectingAsyncClient":
+        self.get_count += 1
+        return self
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_async_single_serves_default_after_one_rejected_rules_request(status: int) -> None:
+    client = RejectingAsyncClient(status)
+    api = AsyncApiClient("srv_test", client=client, enable_usage_reporting=False)
+    manager = AsyncFlagManager(api, StubCache(), RuleEngine(), 300)
+
+    flag = await manager.single("new-ui", True)
+    assert flag.as_bool() is True
+    assert client.get_count == 1
