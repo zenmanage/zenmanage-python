@@ -125,6 +125,70 @@ async def test_get_rules_invalid_rules_payload_raises() -> None:
         await api.get_rules()
 
 
+class CountingAsyncClient(FakeAsyncClient):
+    """Answers every request with the next status, repeating the last one."""
+
+    def __init__(self, *responses: FakeResponse) -> None:
+        super().__init__(list(responses))
+        self.get_count = 0
+
+    async def get(self, *args: object, **kwargs: object) -> FakeResponse:
+        self.get_count += 1
+        if len(self._get_responses) > 1:
+            return self._get_responses.pop(0)
+        return self._get_responses[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_get_rules_does_not_retry_rejection_from_api(status: int) -> None:
+    client = CountingAsyncClient(FakeResponse(status, {}))
+    api = AsyncApiClient("srv_test", client=client, logger=DummyLogger())
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        await api.get_rules()
+
+    assert exc_info.value.status_code == status
+    assert client.get_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_get_rules_does_not_retry_rejection_from_cdn(status: int) -> None:
+    metadata = {"data": {"cdn": "https://cdn.example.com", "path": "/rules.json"}}
+    client = CountingAsyncClient(FakeResponse(200, metadata), FakeResponse(status, {}))
+    api = AsyncApiClient("srv_test", client=client)
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        await api.get_rules()
+
+    assert exc_info.value.status_code == status
+    assert client.get_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 500, 503])
+async def test_get_rules_retries_and_keeps_status(status: int) -> None:
+    client = CountingAsyncClient(FakeResponse(status, {}))
+    api = AsyncApiClient("srv_test", client=client)
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        await api.get_rules()
+
+    assert exc_info.value.status_code == status
+    assert client.get_count == 3
+
+
+@pytest.mark.asyncio
+async def test_get_rules_network_error_has_no_status() -> None:
+    api = AsyncApiClient("srv_test", client=FakeAsyncClient([]))
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        await api.get_rules()
+
+    assert exc_info.value.status_code is None
+
+
 @pytest.mark.asyncio
 async def test_report_usage_sends_api_key_header() -> None:
     client = FakeAsyncClient([])

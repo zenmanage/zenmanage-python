@@ -125,6 +125,66 @@ def test_get_rules_invalid_metadata_json() -> None:
         client.get_rules()
 
 
+class CountingSession(FakeSession):
+    """Answers every request with the next status, repeating the last one."""
+
+    def __init__(self, *responses: FakeResponse) -> None:
+        super().__init__(list(responses))
+        self.get_count = 0
+
+    def get(self, *args: object, **kwargs: object) -> FakeResponse:
+        self.get_count += 1
+        if len(self._get_responses) > 1:
+            return self._get_responses.pop(0)
+        return self._get_responses[0]
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_get_rules_does_not_retry_rejection_from_api(status: int) -> None:
+    session = CountingSession(FakeResponse(status, {}))
+    client = ApiClient("srv_test", session=session, logger=DummyLogger())
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        client.get_rules()
+
+    assert exc_info.value.status_code == status
+    assert session.get_count == 1
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_get_rules_does_not_retry_rejection_from_cdn(status: int) -> None:
+    metadata = {"data": {"cdn": "https://cdn.example.com", "path": "/rules.json"}}
+    session = CountingSession(FakeResponse(200, metadata), FakeResponse(status, {}))
+    client = ApiClient("srv_test", session=session)
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        client.get_rules()
+
+    assert exc_info.value.status_code == status
+    assert session.get_count == 2
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_get_rules_retries_and_keeps_status(status: int) -> None:
+    session = CountingSession(FakeResponse(status, {}))
+    client = ApiClient("srv_test", session=session)
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        client.get_rules()
+
+    assert exc_info.value.status_code == status
+    assert session.get_count == 3
+
+
+def test_get_rules_network_error_has_no_status() -> None:
+    client = ApiClient("srv_test", session=FakeSession([]))
+
+    with pytest.raises(FetchRulesError) as exc_info:
+        client.get_rules()
+
+    assert exc_info.value.status_code is None
+
+
 def test_report_usage_sends_api_key_header() -> None:
     session = FakeSession([], post_error=None)
     client = ApiClient("srv_test", session=session)

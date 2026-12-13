@@ -21,6 +21,8 @@ DEFAULT_API_ENDPOINT = "https://api.zenmanage.com"
 RULES_PATH = "/v1/flag-json"
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 0.1
+# A bad key, a suspended account or a missing file: asking again can't change the answer.
+REJECTION_STATUSES = (401, 403, 404)
 REQUEST_TIMEOUT_SECONDS = 10
 USAGE_TIMEOUT_SECONDS = 5
 FLUSH_TIMEOUT_SECONDS = 10.0
@@ -88,8 +90,13 @@ class ApiClient:
                     "Failed to fetch rules",
                     extra={"attempt": attempt + 1, "error": str(error)},
                 )
+                if isinstance(error, FetchRulesError) and error.status_code in REJECTION_STATUSES:
+                    raise
 
-        raise FetchRulesError(f"Failed to fetch rules after {MAX_RETRIES} attempts: {last_error}")
+        status_code = last_error.status_code if isinstance(last_error, FetchRulesError) else None
+        raise FetchRulesError(
+            f"Failed to fetch rules after {MAX_RETRIES} attempts: {last_error}", status_code
+        )
 
     def report_usage(
         self,
