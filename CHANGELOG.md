@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 2.1.2 - 2026-12-14
+
+- Fixed one flag the SDK can't read spoiling the whole rules file, such as a flag with no `type`, no `target` or a `target` of `[]`. Every flag served its default, or `single()` and `all()` raised `TypeError`. That flag is now treated as missing (`single()` serves your default and `all()` leaves it out), every other flag still evaluates, and a cached rules file is kept. The skipped flag's key is logged as a warning. (ZEN-2618)
+- Fixed a rollout percentage outside 0 to 100 making `single()` and `all()` raise `ValueError`. Below 0 includes nobody, and above 100 includes everyone with an identifier. `is_in_bucket()` no longer raises for one either. (ZEN-2617)
+
 ## 2.1.1 - 2026-12-13
 
 - Fixed rules requests that answer 401, 403 or 404 being retried. The SDK made 3 requests; it now makes one, then uses your defaults. 429, 5xx and network errors still get 3 attempts. (ZEN-2550)

@@ -19,8 +19,8 @@ def test_is_in_bucket_percentage_edges() -> None:
     assert not is_in_bucket("salt", None, 100)
 
 
-def test_is_in_bucket_invalid_percentage() -> None:
-    with pytest.raises(ValueError):
-        is_in_bucket("salt", "user-1", -1)
-    with pytest.raises(ValueError):
-        is_in_bucket("salt", "user-1", 101)
+@pytest.mark.parametrize(("percentage", "included"), [(-50, False), (-1, False), (101, True)])
+def test_is_in_bucket_clamps_the_percentage(percentage: int, included: bool) -> None:
+    for number in range(200):
+        assert is_in_bucket("salt", f"user-{number}", percentage) is included
+    assert not is_in_bucket("salt", None, percentage)

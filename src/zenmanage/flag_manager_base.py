@@ -14,6 +14,7 @@ from .rollout import is_in_bucket
 from .rule_engine import RuleEngine
 from .types import (
     KNOWN_FLAG_TYPES,
+    FlagData,
     FlagType,
     FlagValue,
     Logger,
@@ -50,6 +51,7 @@ class BaseFlagManager:
         self._context = Context("anonymous")
         self._defaults = DefaultsCollection()
         self._warned_unknown_types: set[str] = set()
+        self._warned_unreadable_flags: set[str] = set()
 
     def with_context(self: T, context: Context) -> T:
         """Return a clone of this manager scoped to ``context``.
@@ -104,6 +106,32 @@ class BaseFlagManager:
                 flag_type,
             )
 
+    def _parse_flags(self, entries: list[FlagData]) -> list[Flag]:
+        """Read the flags of a rules file, leaving out any this SDK can't read.
+
+        A flag left out is treated as missing, so one bad entry doesn't take the others
+        down with it.
+        """
+        flags: list[Flag] = []
+        for entry in entries:
+            try:
+                flags.append(Flag.from_dict(entry))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                self._warn_unreadable_flag_once(entry)
+        return flags
+
+    def _warn_unreadable_flag_once(self, entry: object) -> None:
+        key = str(entry.get("key", "unknown")) if isinstance(entry, dict) else "unknown"
+        if key in self._warned_unreadable_flags:
+            return
+        self._warned_unreadable_flags.add(key)
+        if self._logger is not None:
+            self._logger.warning(
+                "Flag %r can't be read from the rules file; it is treated as missing, so the "
+                "caller's default is served.",
+                key,
+            )
+
     def _load_cached_flags(self) -> Optional[list[Flag]]:
         cached = self._cache.get(CACHE_KEY)
         if cached is None:
@@ -111,13 +139,13 @@ class BaseFlagManager:
         try:
             data = json.loads(cached)
             if isinstance(data, dict) and isinstance(data.get("flags"), list):
-                return [Flag.from_dict(item) for item in data["flags"]]
+                return self._parse_flags(data["flags"])
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
         return None
 
     def _set_flags_from_response(self, response: RulesResponse) -> None:
-        self._flags = [Flag.from_dict(flag_data) for flag_data in response["flags"]]
+        self._flags = self._parse_flags(response["flags"])
         self._cache.set(CACHE_KEY, json.dumps(response), self._cache_ttl)
 
     def _usage_context(self) -> Optional[Context]:

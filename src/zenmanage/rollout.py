@@ -12,10 +12,12 @@ def crc32b(input_text: str) -> int:
 
 
 def is_in_bucket(salt: str, context_identifier: Optional[str], percentage: int) -> bool:
-    """Return whether a context is in the rollout bucket for the given percentage."""
-    if percentage < 0 or percentage > 100:
-        raise ValueError("Percentage must be between 0 and 100")
+    """Return whether a context is in the rollout bucket for the given percentage.
 
+    A percentage outside 0 to 100 is clamped: below 0 includes nobody, and above 100
+    includes everyone with an identifier.
+    """
+    # Buckets run from 0 to 99, so the comparison below clamps without any extra step.
     if context_identifier is None:
         return False
 

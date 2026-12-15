@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Optional, Union
+from typing import Any, Mapping, Optional, Union
 
 from .types import FlagData, FlagType, FlagValue, RolloutData, RuleData, TargetData
 
@@ -12,6 +12,42 @@ _TYPED_WRAPPERS = ("boolean", "string", "number", "json")
 
 def _has_typed_wrapper(value: Mapping[str, object]) -> bool:
     return any(key in value for key in _TYPED_WRAPPERS)
+
+
+def _require_value(holder: Any) -> None:
+    """Raise unless a target or a rule holds a value that evaluation can read."""
+    value = holder["value"]["value"]
+    if not isinstance(value, dict) or not value:
+        raise ValueError("No readable value")
+
+
+def _require_condition(condition: Any) -> None:
+    """Raise unless the rule engine can read a rule's condition."""
+    if not isinstance(condition, dict):
+        raise TypeError("A rule condition must be an object")
+    for field in ("selector", "selector_subtype", "attribute", "comparer", "operator"):
+        if not isinstance(condition.get(field), (str, type(None))):
+            raise TypeError(f"A rule condition's {field} must be a string")
+
+
+def _require_rule(rule: Any) -> None:
+    _require_value(rule)
+    # The rule engine reads the clauses, or the single criteria when there are none.
+    clauses = rule.get("clauses")
+    if clauses:
+        if not isinstance(clauses, list):
+            raise TypeError("A rule's clauses must be a list")
+        for clause in clauses:
+            _require_condition(clause)
+    elif rule.get("criteria"):
+        _require_condition(rule["criteria"])
+
+
+def _require_readable(target: Any, rules: Any) -> None:
+    """Raise unless a target and its rules can be evaluated."""
+    _require_value(target)
+    for rule in rules or []:
+        _require_rule(rule)
 
 
 @dataclass(frozen=True)
@@ -105,7 +141,12 @@ class Flag:
 
     @classmethod
     def from_dict(cls, data: FlagData) -> "Flag":
-        return cls(
+        """Build a flag from one entry of the rules file.
+
+        Raises ``KeyError``, ``TypeError``, ``ValueError`` or ``OverflowError`` for an entry
+        this SDK can't read, such as one with no ``type`` or a ``target`` of ``[]``.
+        """
+        flag = cls(
             version=data["version"],
             type=data["type"],
             key=data["key"],
@@ -114,6 +155,16 @@ class Flag:
             rules=data.get("rules", []),
             rollout=data.get("rollout"),
         )
+        if not isinstance(flag.key, str) or not isinstance(flag.type, str):
+            raise TypeError("A flag's key and type must be strings")
+
+        # Everything evaluation reads is checked here, so a bad entry can't raise later.
+        _require_readable(flag.target, flag.rules)
+        if flag.rollout:
+            _require_readable(flag.rollout["target"], flag.rollout.get("rules"))
+            int(flag.rollout.get("percentage", 0))
+
+        return flag
 
     def to_dict(self) -> FlagData:
         output: FlagData = {

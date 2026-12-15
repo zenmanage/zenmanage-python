@@ -150,6 +150,11 @@ How it works:
 - SDK computes CRC32B bucket from `salt:contextIdentifier`
 - Same user always lands in same bucket
 - Increasing percentage only adds users, never removes included users
+- A percentage below 0 includes nobody, and one above 100 includes everyone with an identifier
+
+A flag the SDK can't read from the rules file, such as one with no `type` or no `target`, is treated
+as missing: `single()` serves your default, `all()` leaves it out, and every other flag still
+evaluates.
 
 ### Use Defaults Across Many Flags
 
