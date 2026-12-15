@@ -63,6 +63,18 @@ UNREADABLE = {
     "value that is not an object": _flag(target={"value": {"value": "served"}}),
     "rule without a value": _flag(rules=[{"version": "rul_1"}]),
     "rule that is not an object": _flag(rules=["rule"]),
+    "clause that is null": _flag(rules=[{**_value("rule"), "clauses": [None]}]),
+    "clauses that are not a list": _flag(rules=[{**_value("rule"), "clauses": {"a": "b"}}]),
+    "criteria that are not an object": _flag(rules=[{**_value("rule"), "criteria": ["a"]}]),
+    "selector that is not a string": _flag(
+        rules=[{**_value("rule"), "criteria": {"selector": ["context"], "comparer": "equal"}}]
+    ),
+    "comparer that is not a string": _flag(
+        rules=[{**_value("rule"), "criteria": {"selector": "segment", "comparer": ["equal"]}}]
+    ),
+    "rollout clause that is null": _flag(
+        rollout=_rollout(rules=[{**_value("rule"), "clauses": [None]}])
+    ),
     "rollout without a target": _flag(rollout={"percentage": 50, "salt": "salt"}),
     "rollout with an empty target": _flag(rollout=_rollout(target=[])),
     "rollout rule without a value": _flag(rollout=_rollout(rules=[{}])),
@@ -156,6 +168,7 @@ def test_a_percentage_outside_0_to_100_is_clamped(percentage: int, expected: str
     assert [flag.as_string() for flag in manager.all()] == [expected]
 
 
-def test_from_dict_raises_for_an_entry_it_cannot_read() -> None:
-    with pytest.raises(TypeError):
-        Flag.from_dict(_flag(target=[]))
+@pytest.mark.parametrize("bad", UNREADABLE.values(), ids=UNREADABLE.keys())
+def test_from_dict_raises_for_an_entry_it_cannot_read(bad: Any) -> None:
+    with pytest.raises((KeyError, TypeError, ValueError, OverflowError)):
+        Flag.from_dict(bad)

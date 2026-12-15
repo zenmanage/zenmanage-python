@@ -21,10 +21,33 @@ def _require_value(holder: Any) -> None:
         raise ValueError("No readable value")
 
 
-def _require_values(target: Any, rules: Any) -> None:
+def _require_condition(condition: Any) -> None:
+    """Raise unless the rule engine can read a rule's condition."""
+    if not isinstance(condition, dict):
+        raise TypeError("A rule condition must be an object")
+    for field in ("selector", "selector_subtype", "attribute", "comparer", "operator"):
+        if not isinstance(condition.get(field), (str, type(None))):
+            raise TypeError(f"A rule condition's {field} must be a string")
+
+
+def _require_rule(rule: Any) -> None:
+    _require_value(rule)
+    # The rule engine reads the clauses, or the single criteria when there are none.
+    clauses = rule.get("clauses")
+    if clauses:
+        if not isinstance(clauses, list):
+            raise TypeError("A rule's clauses must be a list")
+        for clause in clauses:
+            _require_condition(clause)
+    elif rule.get("criteria"):
+        _require_condition(rule["criteria"])
+
+
+def _require_readable(target: Any, rules: Any) -> None:
+    """Raise unless a target and its rules can be evaluated."""
     _require_value(target)
     for rule in rules or []:
-        _require_value(rule)
+        _require_rule(rule)
 
 
 @dataclass(frozen=True)
@@ -136,9 +159,9 @@ class Flag:
             raise TypeError("A flag's key and type must be strings")
 
         # Everything evaluation reads is checked here, so a bad entry can't raise later.
-        _require_values(flag.target, flag.rules)
+        _require_readable(flag.target, flag.rules)
         if flag.rollout:
-            _require_values(flag.rollout["target"], flag.rollout.get("rules"))
+            _require_readable(flag.rollout["target"], flag.rollout.get("rules"))
             int(flag.rollout.get("percentage", 0))
 
         return flag
