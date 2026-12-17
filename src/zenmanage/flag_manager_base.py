@@ -167,6 +167,8 @@ class BaseFlagManager:
         the flag's own value; every other context is served as before.
         """
         evaluated = self._evaluate_flag(flag)
+        if evaluated is None:
+            return None
         if evaluated.has_readable_value():
             return evaluated
         if self._logger is not None:
@@ -181,7 +183,12 @@ class BaseFlagManager:
         served = (self._serve_flag(flag) for flag in self._known_type_flags(flags))
         return [flag for flag in served if flag is not None]
 
-    def _evaluate_flag(self, flag: Flag) -> Flag:
+    def _evaluate_flag(self, flag: Flag) -> Optional[Flag]:
+        """The flag with the target and rules that apply to this context.
+
+        ``None`` for a flag whose only published value is in its rollout, for a context
+        outside that rollout: it has no value to serve, so the flag is missing.
+        """
         rollout = flag.rollout
         target = flag.target
         rules = flag.rules
@@ -195,6 +202,9 @@ class BaseFlagManager:
             if in_bucket:
                 target = rollout["target"]
                 rules = rollout.get("rules", [])
+
+        if target is None:
+            return None
 
         if not rules:
             if target == flag.target and rollout is None:

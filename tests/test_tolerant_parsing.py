@@ -56,7 +56,13 @@ UNREADABLE = {
     "no name": _without("name"),
     "type that is not a string": _flag(type=["string"]),
     "empty target list": _flag(target=[]),
-    "empty target list with a rollout": _flag(target=[], rollout=_rollout()),
+    "empty target list with a rollout that has no target": _flag(
+        target=[], rollout=_rollout(target=[])
+    ),
+    "empty target list with a rollout that is not an object": _flag(target=[], rollout="active"),
+    "empty target list with a rollout rule without a value": _flag(
+        target=[], rollout=_rollout(rules=[{}])
+    ),
     "null target": _flag(target=None),
     "target without a value": _flag(target={"version": "tar_1"}),
     "empty value wrapper": _flag(target={"value": {"value": {}}}),

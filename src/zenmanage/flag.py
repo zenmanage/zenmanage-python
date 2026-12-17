@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Union
 
-from .types import FlagData, FlagType, FlagValue, RolloutData, RuleData, TargetData
+from .types import FlagData, FlagType, FlagValue, RolloutData, RuleData, TargetData, ValueWrapper
 
 _TYPED_WRAPPERS = ("boolean", "string", "number", "json")
 
@@ -19,6 +19,15 @@ def _require_value(holder: Any) -> None:
     value = holder["value"]["value"]
     if not isinstance(value, dict) or not value:
         raise ValueError("No readable value")
+
+
+def _has_value(holder: Any) -> bool:
+    """Whether a target holds a value to serve, however the rest of it looks."""
+    try:
+        value = holder["value"]["value"]
+    except (KeyError, TypeError):
+        return False
+    return isinstance(value, dict) and bool(value)
 
 
 def _require_condition(condition: Any) -> None:
@@ -56,9 +65,14 @@ class Flag:
     type: FlagType
     key: str
     name: str
-    target: TargetData
+    # ``None`` for a flag whose only published value is in its rollout: it has no value of its
+    # own, so a context outside the rollout is not served it.
+    target: Optional[TargetData]
     rules: list[RuleData]
     rollout: Optional[RolloutData] = None
+
+    def _wrapper(self) -> ValueWrapper:
+        return self.target["value"]["value"] if self.target is not None else {}
 
     def has_readable_value(self) -> bool:
         """Whether the flag holds a value of its own type to serve.
@@ -67,7 +81,7 @@ class Flag:
         string flag, or in one of another type, is not readable, and neither is a json value
         that isn't an object or an array, since ``as_json()`` can't return it.
         """
-        value = self.target["value"]["value"]
+        value = self._wrapper()
         if not isinstance(value, dict):
             return False
         if self.type == "boolean":
@@ -85,7 +99,7 @@ class Flag:
         return self.as_bool()
 
     def as_bool(self) -> bool:
-        value = self.target["value"]["value"]
+        value = self._wrapper()
         if "boolean" in value:
             return bool(value["boolean"])
         # Per the cross-SDK coercion contract, every non-boolean type returns True
@@ -99,7 +113,7 @@ class Flag:
     def as_string(self) -> str:
         # Only recognizes its own wrapper. A boolean, number, or json flag returns
         # "" instead of a lossy conversion, per the cross-SDK coercion contract.
-        value = self.target["value"]["value"]
+        value = self._wrapper()
         if "string" in value:
             return str(value["string"])
         if _has_typed_wrapper(value):
@@ -116,7 +130,7 @@ class Flag:
     def as_number(self) -> float:
         # Only recognizes its own wrapper. A boolean, string, or json flag returns
         # 0 instead of a lossy conversion, per the cross-SDK coercion contract.
-        value = self.target["value"]["value"]
+        value = self._wrapper()
         if "number" in value:
             return float(value["number"])
         if _has_typed_wrapper(value):
@@ -135,14 +149,14 @@ class Flag:
 
     def as_json(self) -> Union[dict, list]:
         # Only recognizes its own wrapper — no lossy cross-type coercion, per the PHP SDK.
-        value = self.target["value"]["value"]
+        value = self._wrapper()
         json_value = value.get("json")
         if isinstance(json_value, (dict, list)):
             return json_value
         return {}
 
     def get_value(self) -> FlagValue:
-        value = self.target["value"]["value"]
+        value = self._wrapper()
         if "boolean" in value:
             return value["boolean"]
         if "string" in value:
@@ -165,20 +179,29 @@ class Flag:
         Raises ``KeyError``, ``TypeError``, ``ValueError`` or ``OverflowError`` for an entry
         this SDK can't read, such as one with no ``type`` or a ``target`` of ``[]``.
         """
+        target = data["target"]
+        rollout = data.get("rollout")
+        # A flag with no value of its own is kept when its rollout can serve one, as in
+        # the JavaScript SDK. Its rules go with the value they would replace.
+        base: Optional[TargetData] = target if _has_value(target) else None
+        if base is None and not rollout:
+            raise ValueError("No readable value")
+
         flag = cls(
             version=data["version"],
             type=data["type"],
             key=data["key"],
             name=data["name"],
-            target=data["target"],
+            target=base,
             rules=data.get("rules", []),
-            rollout=data.get("rollout"),
+            rollout=rollout,
         )
         if not isinstance(flag.key, str) or not isinstance(flag.type, str):
             raise TypeError("A flag's key and type must be strings")
 
         # Everything evaluation reads is checked here, so a bad entry can't raise later.
-        _require_readable(flag.target, flag.rules)
+        if flag.target is not None:
+            _require_readable(flag.target, flag.rules)
         if flag.rollout:
             _require_readable(flag.rollout["target"], flag.rollout.get("rules"))
             int(flag.rollout.get("percentage", 0))
@@ -191,7 +214,7 @@ class Flag:
             "type": self.type,
             "key": self.key,
             "name": self.name,
-            "target": self.target,
+            "target": self.target if self.target is not None else {},
             "rules": self.rules,
         }
         if self.rollout is not None:
