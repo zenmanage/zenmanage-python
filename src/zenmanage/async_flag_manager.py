@@ -31,8 +31,7 @@ class AsyncFlagManager(BaseFlagManager):
 
     async def all(self) -> list[Flag]:
         await self._ensure_rules_loaded()
-        known = self._known_type_flags(self._flags or [])
-        return [self._evaluate_flag(flag) for flag in known]
+        return self._served_flags(self._flags or [])
 
     async def single(self, key: str, default_value: Optional[FlagValue] = None) -> Flag:
         effective_default = self._resolve_effective_default(key, default_value)
@@ -43,8 +42,11 @@ class AsyncFlagManager(BaseFlagManager):
                 if flag.type not in KNOWN_FLAG_TYPES:
                     self._warn_unknown_type_once(flag.key, flag.type)
                     break
+                served = self._serve_flag(flag)
+                if served is None:
+                    break
                 await self.report_usage(key, self._usage_context(), effective_default)
-                return self._evaluate_flag(flag)
+                return served
 
         if effective_default is not None:
             result = self._create_flag_from_default(key, effective_default)
