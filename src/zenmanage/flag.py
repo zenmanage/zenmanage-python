@@ -60,6 +60,25 @@ class Flag:
     rules: list[RuleData]
     rollout: Optional[RolloutData] = None
 
+    def has_readable_value(self) -> bool:
+        """Whether the flag holds a value of its own type to serve.
+
+        A value in a wrapper this release doesn't know, such as ``{"duration": "PT5S"}`` in a
+        string flag, or in one of another type, is not readable, and neither is a json value
+        that isn't an object or an array, since ``as_json()`` can't return it.
+        """
+        value = self.target["value"]["value"]
+        if not isinstance(value, dict):
+            return False
+        if self.type == "boolean":
+            return isinstance(value.get("boolean"), bool)
+        if self.type == "string":
+            return isinstance(value.get("string"), str)
+        if self.type == "number":
+            number = value.get("number")
+            return isinstance(number, (int, float)) and not isinstance(number, bool)
+        return isinstance(value.get("json"), (dict, list))
+
     def is_enabled(self) -> bool:
         if self.type != "boolean":
             return False

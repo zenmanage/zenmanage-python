@@ -158,6 +158,29 @@ class BaseFlagManager:
             return None
         return self._context
 
+    def _serve_flag(self, flag: Flag) -> Optional[Flag]:
+        """The flag as this context is served it, or ``None`` when it is missing.
+
+        The value is checked after the rollout and the rules have chosen it. A context that
+        is served a value this release can't read gets the flag as missing, so ``single()``
+        serves the default and ``all()`` leaves it out. It is not served the rule after it, or
+        the flag's own value; every other context is served as before.
+        """
+        evaluated = self._evaluate_flag(flag)
+        if evaluated.has_readable_value():
+            return evaluated
+        if self._logger is not None:
+            self._logger.debug(
+                "Flag %r has a value this SDK release can't read for this context; "
+                "treating it as missing.",
+                flag.key,
+            )
+        return None
+
+    def _served_flags(self, flags: list[Flag]) -> list[Flag]:
+        served = (self._serve_flag(flag) for flag in self._known_type_flags(flags))
+        return [flag for flag in served if flag is not None]
+
     def _evaluate_flag(self, flag: Flag) -> Flag:
         rollout = flag.rollout
         target = flag.target

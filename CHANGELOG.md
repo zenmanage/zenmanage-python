@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Fixed a flag whose value the SDK can't read being served as the first value in it. A string flag whose value is `{"duration": "PT5S"}` made `single()` serve `"PT5S"` instead of your default. Such a flag is now treated as missing: `single()` serves your default and `all()` leaves it out, on the sync and the async client. That also covers a value of another type, a value of the wrong shape, and a json flag whose value is a bare scalar. The value is checked after the rollout and the rules have chosen it, so this holds for the flag's own value, for the value of a rule that matches and for the rollout's value. Only a context that is served such a value is affected: it is not served the rule after it or the flag's own value, and every other context is served as before. A flag with an unreadable own value still serves a readable value from a matching rule or rollout. The flag's key is logged at debug level. (ZEN-2727)
+
 ## 2.1.2 - 2026-12-14
 
 - Fixed one flag the SDK can't read spoiling the whole rules file, such as a flag with no `type`, no `target` or a `target` of `[]`. Every flag served its default, or `single()` and `all()` raised `TypeError`. That flag is now treated as missing (`single()` serves your default and `all()` leaves it out), every other flag still evaluates, and a cached rules file is kept. The skipped flag's key is logged as a warning. (ZEN-2618)
