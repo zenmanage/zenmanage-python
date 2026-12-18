@@ -30,6 +30,24 @@ def _has_value(holder: Any) -> bool:
     return isinstance(value, dict) and bool(value)
 
 
+def _is_empty(value: object) -> bool:
+    return value is None or (isinstance(value, (dict, list)) and not value)
+
+
+def _holds_nothing(target: Any) -> bool:
+    """Whether a raw target has nothing in it: absent, null, ``[]`` or ``{}``, or no value or an
+    empty one. A value that is there but isn't an object, such as a string, is not nothing: it
+    is one this release can't read."""
+    if _is_empty(target):
+        return True
+    if not isinstance(target, dict):
+        return False
+    wrapper = target.get("value")
+    if _is_empty(wrapper):
+        return True
+    return isinstance(wrapper, dict) and _is_empty(wrapper.get("value"))
+
+
 def _require_condition(condition: Any) -> None:
     """Raise unless the rule engine can read a rule's condition."""
     if not isinstance(condition, dict):
@@ -181,6 +199,11 @@ class Flag:
         """
         target = data["target"]
         rollout = data.get("rollout")
+        # A rollout with no value of its own is ignored, rules and all, as in the JavaScript, Java
+        # and Kotlin SDKs. One whose value this release can't read still counts: it makes the flag
+        # missing for the contexts it serves.
+        if isinstance(rollout, dict) and _holds_nothing(rollout.get("target")):
+            rollout = None
         # A flag with no value of its own is kept when its rollout can serve one, as in
         # the JavaScript SDK. Its rules go with the value they would replace.
         base: Optional[TargetData] = target if _has_value(target) else None
