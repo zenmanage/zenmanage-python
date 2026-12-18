@@ -203,6 +203,25 @@ async def test_the_async_manager_ignores_a_rollout_with_no_value_of_its_own() ->
     assert [flag.key for flag in await manager.all()] == ["gradual"]
 
 
+MALFORMED_ROLLOUT_TARGETS = [
+    "unexpected",
+    ["unexpected"],
+    {"value": "unexpected"},
+    {"value": ["unexpected"]},
+    {"value": {"value": "unexpected"}},
+    {"value": {"value": ["unexpected"]}},
+]
+
+
+@pytest.mark.parametrize("target", MALFORMED_ROLLOUT_TARGETS, ids=repr)
+def test_a_rollout_value_that_is_there_but_malformed_is_not_ignored(target: Any) -> None:
+    flags = [_flag("gradual", rollout=_rollout(target=target)), _flag("good")]
+    _, manager = _sync(flags, InMemoryCache())
+
+    assert manager.single("gradual", "fallback").as_string() == "fallback"
+    assert [flag.key for flag in manager.all()] == ["good"]
+
+
 def test_a_rollout_value_the_sdk_cant_read_still_makes_the_flag_missing_inside_it() -> None:
     unreadable = {"value": {"value": {"duration": "PT5S"}}}
     flags = [_flag("gradual", rollout=_rollout(target=unreadable, percentage=100)), _flag("good")]
