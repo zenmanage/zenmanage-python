@@ -107,6 +107,16 @@ class FlagData(TypedDict, total=False):
     rollout: RolloutData
 
 
-class RulesResponse(TypedDict):
+class IdentifierHashData(TypedDict, total=False):
+    algorithm: str
+    salt: str
+
+
+class _RulesResponseRequired(TypedDict):
     version: str
     flags: list[FlagData]
+
+
+class RulesResponse(_RulesResponseRequired, total=False):
+    # Present when the identifiers of the context and segment rules are digests.
+    identifier_hash: IdentifierHashData

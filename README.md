@@ -256,6 +256,12 @@ config = ConfigBuilder.from_environment().build()
 
 Custom cache objects are supported with `with_cache(...)` as long as they implement `get`, `set`, `has`, `delete`, and `clear`.
 
+Rules are stored under the key `zenmanage_rules_v2`. Version 2.2.0 moved them from `zenmanage_rules`, so that a release that can't read hashed identifiers never reads rules that hold them. The first load after upgrading fetches the rules again. If a custom cache or a pre-warmed cache file names the old key, use the new one.
+
+## Hashed identifiers
+
+The rules file can list the identifiers of `context` and `segment` rules as SHA-256 digests instead of the identifiers themselves, so nobody holding a key can read the list of targeted users. The SDK handles this for you: it hashes the identifier of the context you evaluate with and compares digests, and nothing changes in how you call it. The salt is in the file, so hashing keeps the list from being read but doesn't stop anyone confirming an identifier they already have. Rollout percentages still use the identifier as you give it.
+
 ## Examples
 
 See [examples/README.md](examples/README.md) for runnable examples:

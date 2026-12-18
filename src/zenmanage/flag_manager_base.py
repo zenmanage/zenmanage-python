@@ -10,6 +10,7 @@ from .cache import Cache
 from .context import Context
 from .defaults_collection import DefaultsCollection
 from .flag import Flag
+from .identifier_hash import IdentifierHash
 from .rollout import is_in_bucket
 from .rule_engine import RuleEngine
 from .types import (
@@ -23,7 +24,10 @@ from .types import (
     ValueWrapper,
 )
 
-CACHE_KEY = "zenmanage_rules"
+# 2.2.0, the release that matches hashed identifiers, moved the key. Rules saved under it can hold
+# digests in place of identifiers, which an older release would compare to raw identifiers, so an
+# older release must never read them. It reads only the old key.
+CACHE_KEY = "zenmanage_rules_v2"
 
 T = TypeVar("T", bound="BaseFlagManager")
 
@@ -52,6 +56,8 @@ class BaseFlagManager:
         self._defaults = DefaultsCollection()
         self._warned_unknown_types: set[str] = set()
         self._warned_unreadable_flags: set[str] = set()
+        # A set, so the clones of ``with_context()`` share it and warn once between them.
+        self._warned_identifier_hash: set[str] = set()
 
     def with_context(self: T, context: Context) -> T:
         """Return a clone of this manager scoped to ``context``.
@@ -106,16 +112,37 @@ class BaseFlagManager:
                 flag_type,
             )
 
-    def _parse_flags(self, entries: list[FlagData]) -> list[Flag]:
+    def _read_identifier_hash(self, marker: object) -> Optional[IdentifierHash]:
+        """The marker of a rules file, from the value of its ``identifier_hash`` field."""
+        identifier_hash = IdentifierHash.from_marker(marker)
+        if (
+            identifier_hash is not None
+            and not identifier_hash.is_usable
+            and not self._warned_identifier_hash
+        ):
+            self._warned_identifier_hash.add("unusable")
+            if self._logger is not None:
+                self._logger.warning(
+                    "The rules file lists identifiers as digests with an algorithm this SDK "
+                    "release can't use (%r) or a salt it can't read. Context and segment rules "
+                    "match nothing until it is upgraded; attribute rules, rollouts and flag "
+                    "values still work.",
+                    identifier_hash.algorithm,
+                )
+        return identifier_hash
+
+    def _parse_flags(
+        self, entries: list[FlagData], identifier_hash: Optional[IdentifierHash] = None
+    ) -> list[Flag]:
         """Read the flags of a rules file, leaving out any this SDK can't read.
 
         A flag left out is treated as missing, so one bad entry doesn't take the others
-        down with it.
+        down with it. Each flag keeps the file's marker, so the two are never apart.
         """
         flags: list[Flag] = []
         for entry in entries:
             try:
-                flags.append(Flag.from_dict(entry))
+                flags.append(Flag.from_dict(entry, identifier_hash))
             except (KeyError, TypeError, ValueError, OverflowError):
                 self._warn_unreadable_flag_once(entry)
         return flags
@@ -139,13 +166,17 @@ class BaseFlagManager:
         try:
             data = json.loads(cached)
             if isinstance(data, dict) and isinstance(data.get("flags"), list):
-                return self._parse_flags(data["flags"])
+                return self._parse_flags(
+                    data["flags"], self._read_identifier_hash(data.get("identifier_hash"))
+                )
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
         return None
 
     def _set_flags_from_response(self, response: RulesResponse) -> None:
-        self._flags = self._parse_flags(response["flags"])
+        self._flags = self._parse_flags(
+            response["flags"], self._read_identifier_hash(response.get("identifier_hash"))
+        )
         self._cache.set(CACHE_KEY, json.dumps(response), self._cache_ttl)
 
     def _usage_context(self) -> Optional[Context]:
@@ -211,7 +242,10 @@ class BaseFlagManager:
                 return flag
             return Flag(flag.version, flag.type, flag.key, flag.name, target, rules)
 
-        matched_rule = self._rule_engine.evaluate(rules, self._context)
+        if flag.identifier_hash is None:
+            matched_rule = self._rule_engine.evaluate(rules, self._context)
+        else:
+            matched_rule = self._rule_engine.evaluate(rules, self._context, flag.identifier_hash)
         if matched_rule is not None:
             new_target: TargetData = {"value": matched_rule["value"]}
             if "version" in target:
