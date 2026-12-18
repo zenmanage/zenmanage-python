@@ -66,7 +66,8 @@ def _entry(identifier: str, type_: Optional[str] = None, hashed: bool = True) ->
     return {"identifier": digest(identifier) if hashed else identifier, "type": type_}
 
 
-def _file(flags: list, marker: Any = MARKER) -> dict:
+def _file(flags: list, marker: Any = "default") -> dict:
+    marker = dict(MARKER) if marker == "default" else marker
     payload: dict = {"version": "2026-02-24", "flags": flags}
     if marker is not ...:
         payload["identifier_hash"] = marker
