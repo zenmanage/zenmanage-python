@@ -16,7 +16,7 @@ from zenmanage.flag import Flag
 from zenmanage.flag_manager import FlagManager
 from zenmanage.rule_engine import RuleEngine
 
-CACHE_KEY = "zenmanage_rules"
+CACHE_KEY = "zenmanage_rules_v2"
 USER = Context.single("user", "user-1")
 
 

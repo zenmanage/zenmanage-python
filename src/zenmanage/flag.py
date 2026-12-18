@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any, Mapping, Optional, Union
 
+from .identifier_hash import IdentifierHash
 from .types import FlagData, FlagType, FlagValue, RolloutData, RuleData, TargetData, ValueWrapper
 
 _TYPED_WRAPPERS = ("boolean", "string", "number", "json")
@@ -88,6 +90,12 @@ class Flag:
     target: Optional[TargetData]
     rules: list[RuleData]
     rollout: Optional[RolloutData] = None
+    # The marker of the rules file this flag was read from, when its context and segment rules
+    # list digests. It travels with the flag, so the marker and the flags are always replaced
+    # together. Left out of ``==`` and ``repr()``, and of ``to_dict()``.
+    identifier_hash: Optional[IdentifierHash] = dataclass_field(
+        default=None, repr=False, compare=False
+    )
 
     def _wrapper(self) -> ValueWrapper:
         return self.target["value"]["value"] if self.target is not None else {}
@@ -191,7 +199,9 @@ class Flag:
         return str(first)
 
     @classmethod
-    def from_dict(cls, data: FlagData) -> "Flag":
+    def from_dict(
+        cls, data: FlagData, identifier_hash: Optional[IdentifierHash] = None
+    ) -> "Flag":
         """Build a flag from one entry of the rules file.
 
         Raises ``KeyError``, ``TypeError``, ``ValueError`` or ``OverflowError`` for an entry
@@ -218,6 +228,7 @@ class Flag:
             target=base,
             rules=data.get("rules", []),
             rollout=rollout,
+            identifier_hash=identifier_hash,
         )
         if not isinstance(flag.key, str) or not isinstance(flag.type, str):
             raise TypeError("A flag's key and type must be strings")

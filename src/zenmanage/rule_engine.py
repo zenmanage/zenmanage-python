@@ -5,32 +5,56 @@ from __future__ import annotations
 from typing import Callable, Optional, cast
 
 from .context import Context
+from .identifier_hash import IdentifierHash
 from .types import RuleCondition, RuleContextTarget, RuleData
 
 # Segment comparers, each with whether it matches the segment's members (True) or everyone
 # else (False).
 _SEGMENT_COMPARERS = {"equal": True, "in": True, "notequal": False, "notin": False}
 
+# The comparers a list of digests can answer. Anything else on a context or segment rule needs the
+# identifier itself, so it matches nothing against digests.
+_DIGEST_COMPARERS = frozenset({"equal", "notequal", "in", "notin"})
+
 
 class RuleEngine:
-    def evaluate(self, rules: list[RuleData], context: Context) -> Optional[RuleData]:
+    def evaluate(
+        self,
+        rules: list[RuleData],
+        context: Context,
+        identifier_hash: Optional[IdentifierHash] = None,
+    ) -> Optional[RuleData]:
+        """The first rule that matches the context.
+
+        ``identifier_hash`` is the marker of a rules file that lists the identifiers of its context
+        and segment rules as digests. Without it they are compared as they are.
+        """
         for rule in rules:
-            if self._evaluate_rule(rule, context):
+            if self._evaluate_rule(rule, context, identifier_hash):
                 return rule
         return None
 
-    def _evaluate_rule(self, rule: RuleData, context: Context) -> bool:
+    def _evaluate_rule(
+        self, rule: RuleData, context: Context, identifier_hash: Optional[IdentifierHash]
+    ) -> bool:
         clauses = rule.get("clauses")
         if clauses:
-            return all(self._evaluate_clause(clause, context) for clause in clauses)
+            return all(
+                self._evaluate_clause(clause, context, identifier_hash) for clause in clauses
+            )
 
         criteria = rule.get("criteria")
         if criteria:
-            return self._evaluate_clause(criteria, context)
+            return self._evaluate_clause(criteria, context, identifier_hash)
 
         return True
 
-    def _evaluate_clause(self, clause: RuleCondition, context: Context) -> bool:
+    def _evaluate_clause(
+        self,
+        clause: RuleCondition,
+        context: Context,
+        identifier_hash: Optional[IdentifierHash] = None,
+    ) -> bool:
         selector = clause.get("selector")
         if selector == "attribute":
             # New API format: selector_subtype holds the actual attribute name
@@ -46,17 +70,29 @@ class RuleEngine:
         if not attribute_name or not operator:
             return False
 
-        # Without an identifier there's nothing to compare, so not even a negated context or
-        # segment rule matches.
-        if attribute_name in {"context", "segment"} and not context.identifier:
-            return False
+        identifier = context.identifier
+        if attribute_name in {"context", "segment"}:
+            # Without an identifier there's nothing to compare, so not even a negated context or
+            # segment rule matches. This is decided on the identifier as given, before any hashing.
+            if not identifier:
+                return False
+
+            if identifier_hash is not None:
+                # The rule lists digests, so the context's identifier is compared as a digest. A
+                # marker this release can't use, or a comparer that needs the identifier itself,
+                # can't be answered: the rule matches nothing, negated ones included.
+                if not identifier_hash.is_usable or operator not in _DIGEST_COMPARERS:
+                    return False
+                # A value that isn't text is left as it is, so it can't equal a digest.
+                if isinstance(identifier, str):
+                    identifier = identifier_hash.digest(identifier)
 
         if attribute_name == "segment" and operator in _SEGMENT_COMPARERS:
             # A missing or unreadable member list isn't an empty segment: nothing matches it.
             if not self._is_member_list(clause_value):
                 return False
             # The values are the segment's member list, so every one of them counts.
-            is_member = context.identifier in self._context_values(clause_value, context)
+            is_member = identifier in self._context_values(clause_value, context)
             return is_member == _SEGMENT_COMPARERS[operator]
 
         if attribute_name in {"context", "segment"}:
@@ -67,7 +103,7 @@ class RuleEngine:
                 return operator in ("notequal", "notin") and bool(
                     self._to_context_targets(clause_value)
                 )
-            return self._evaluate_operator([context.identifier or ""], values, operator)
+            return self._evaluate_operator([identifier or ""], values, operator)
 
         attribute = context.get_attribute(attribute_name)
         if attribute is None:

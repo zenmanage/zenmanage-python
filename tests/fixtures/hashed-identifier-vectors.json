@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "spec": "https://linear.app/zenmanage/document/hashed-identifier-format-for-flag-json-c9206449b0e0",
+  "algorithm": "sha256",
+  "digest": "lowercase_hex(SHA-256(UTF-8(salt + \":\" + identifier)))",
+  "vectors": [
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "user-123",
+      "digest": "713c00343f48e46d8df004d15f113adefc282f0ee4f911978ac1e5eee565dd63",
+      "note": "ASCII identifier"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "alice@example.com",
+      "digest": "b1e9eb041fcabf4b96691134e65f11b0d6b22a2783af6f57bb588e921671fe2a",
+      "note": "an email"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "Alice@example.com",
+      "digest": "8604eedc393f685684a24591a7db2341900a115bf77872b0a38d2c4553c359de",
+      "note": "the same email in another case: not folded"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "jürgen-😀",
+      "digest": "bc8f579e2970c047f464d0be6675fda9c079e6ecb9393065b8502fec30ecaa2b",
+      "note": "precomposed ü and a four-byte character"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": " user-123",
+      "digest": "72e6d1fd45e32ea0a198ddcdf216ffaeddc9c6071e202c4fe746752ecc1f9da4",
+      "note": "leading space: not trimmed"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "user-123 ",
+      "digest": "1e3b1ac7e6a051467c3dc76366c49466212b09bd2b16698f15a18bafac1a331d",
+      "note": "trailing space: not trimmed"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "jürgen-😀",
+      "digest": "e1eb3cdc87d434721d16145826d0e6e054c6fd14e831dd4c530d07a8ff0d4e34",
+      "note": "decomposed ü: not normalized"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "田中太郎",
+      "digest": "4f9ca42c7e5c9a1902e227f792b7f1c098a43b88dfeea0a63c5f189c4b711889",
+      "note": "CJK"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "user:123:abc",
+      "digest": "2dcf22b69b1a9b4de2b1e902f28b53bc108eb416d71f830b4557eb6545249dd1",
+      "note": "colons in the identifier"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "user\t123\n",
+      "digest": "c23c088513f38bf29255eb9f2c4d42d21fad741885abe22ec95505490ca5dfec",
+      "note": "tab and newline"
+    },
+    {
+      "salt": "0123456789abcdef0123456789abcdef",
+      "identifier": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "digest": "a4cc82dc0f6e1f0ee5ca07663267c7028cbf7e47a70bd6f3ea504657591395be",
+      "note": "300 characters"
+    },
+    {
+      "salt": "Sälz:with colons ✓",
+      "identifier": "user-123",
+      "digest": "dcde83363aa499be5ee0da1d85285c40202326cd9ed5427e57745a2dd41c766f",
+      "note": "salt with a colon, a space and non-ASCII"
+    },
+    {
+      "salt": "Sälz:with colons ✓",
+      "identifier": "alice@example.com",
+      "digest": "42e146f9dd6bdfa533460046d27f09800b527350a939a1c3d4e5635eb23f43d2",
+      "note": "salt with a colon, a space and non-ASCII"
+    },
+    {
+      "salt": "Sälz:with colons ✓",
+      "identifier": "jürgen-😀",
+      "digest": "429b6db105ac981552fee72c428b9da6ce0b61e4e60c17c0564c91e1335d90bc",
+      "note": "salt with a colon, a space and non-ASCII"
+    },
+    {
+      "salt": "ABCDEF0123456789ABCDEF0123456789",
+      "identifier": "user-123",
+      "digest": "7d5c99ed6aa1bb12ea095912bac6a3881b7ac16acb2194b7e55e5e3c55f60b67",
+      "note": "salt that looks like hex: used as text, never decoded"
+    },
+    {
+      "salt": "ABCDEF0123456789ABCDEF0123456789",
+      "identifier": "alice@example.com",
+      "digest": "920fe27432e52a409802e45759a12720187c59a814a826ccbd194cb2a30e1bc0",
+      "note": "salt that looks like hex: used as text, never decoded"
+    }
+  ]
+}

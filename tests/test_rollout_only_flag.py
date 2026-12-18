@@ -16,7 +16,7 @@ from zenmanage.flag_manager import FlagManager
 from zenmanage.rollout import is_in_bucket
 from zenmanage.rule_engine import RuleEngine
 
-CACHE_KEY = "zenmanage_rules"
+CACHE_KEY = "zenmanage_rules_v2"
 SALT = "test-salt"
 PERCENTAGE = 50
 
