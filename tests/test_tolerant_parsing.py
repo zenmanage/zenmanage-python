@@ -81,8 +81,6 @@ UNREADABLE = {
     "rollout clause that is null": _flag(
         rollout=_rollout(rules=[{**_value("rule"), "clauses": [None]}])
     ),
-    "rollout without a target": _flag(rollout={"percentage": 50, "salt": "salt"}),
-    "rollout with an empty target": _flag(rollout=_rollout(target=[])),
     "rollout rule without a value": _flag(rollout=_rollout(rules=[{}])),
     "rollout that is not an object": _flag(rollout="active"),
     "null percentage": _flag(rollout=_rollout(percentage=None)),
@@ -163,6 +161,63 @@ def test_an_unreadable_flag_is_logged_once(caplog: pytest.LogCaptureFixture) -> 
         manager.refresh_rules()
 
     assert [record.args for record in caplog.records] == [("bad",), ("unknown",)]
+
+
+VALUELESS_ROLLOUT_TARGETS = [
+    None,
+    [],
+    {},
+    {"value": None},
+    {"value": []},
+    {"value": {}},
+    {"value": {"value": {}}},
+    {"value": {"value": None}},
+]
+
+
+@pytest.mark.parametrize("target", VALUELESS_ROLLOUT_TARGETS, ids=repr)
+@pytest.mark.parametrize("source", ["cache", "download"])
+def test_a_rollout_with_no_value_of_its_own_is_ignored(target: Any, source: str) -> None:
+    rule = {"criteria": None, "value": {"value": {"string": "rule"}}}
+    rollout = _rollout(target=target, rules=[rule])
+    if target is None:
+        del rollout["target"]
+    flags = [_flag("gradual", rollout=rollout), _flag("good")]
+    cache = _cached(flags) if source == "cache" else InMemoryCache()
+    api, manager = _sync(flags, cache)
+
+    assert manager.single("gradual", "fallback").as_string() == "served"
+    assert manager.single("gradual").as_string() == "served"
+    assert [flag.key for flag in manager.all()] == ["gradual", "good"]
+    assert api.fetches == (0 if source == "cache" else 1)
+    assert json.loads(cache.get(CACHE_KEY) or "")["flags"] == json.loads(json.dumps(flags))
+
+
+@pytest.mark.asyncio
+async def test_the_async_manager_ignores_a_rollout_with_no_value_of_its_own() -> None:
+    flags = [_flag("gradual", rollout=_rollout(target=[]))]
+    api = StubAsyncApiClient(flags)
+    manager = AsyncFlagManager(api, InMemoryCache(), RuleEngine(), 300).with_context(USER)
+
+    assert (await manager.single("gradual", "fallback")).as_string() == "served"
+    assert [flag.key for flag in await manager.all()] == ["gradual"]
+
+
+def test_a_rollout_value_the_sdk_cant_read_still_makes_the_flag_missing_inside_it() -> None:
+    unreadable = {"value": {"value": {"duration": "PT5S"}}}
+    flags = [_flag("gradual", rollout=_rollout(target=unreadable, percentage=100)), _flag("good")]
+    _, manager = _sync(flags, InMemoryCache())
+
+    assert manager.single("gradual", "fallback").as_string() == "fallback"
+    assert [flag.key for flag in manager.all()] == ["good"]
+
+
+def test_a_flag_with_no_value_and_a_rollout_with_no_value_is_still_dropped() -> None:
+    flags = [_flag("gradual", target=[], rollout=_rollout(target=[])), _flag("good")]
+    _, manager = _sync(flags, InMemoryCache())
+
+    assert manager.single("gradual", "fallback").as_string() == "fallback"
+    assert [flag.key for flag in manager.all()] == ["good"]
 
 
 @pytest.mark.parametrize(("percentage", "expected"), [(150, "rollout"), (-50, "served")])

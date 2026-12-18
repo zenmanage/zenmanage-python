@@ -181,6 +181,11 @@ class Flag:
         """
         target = data["target"]
         rollout = data.get("rollout")
+        # A rollout with no value of its own is ignored, rules and all, as in the JavaScript, Java
+        # and Kotlin SDKs. One whose value this release can't read still counts: it makes the flag
+        # missing for the contexts it serves.
+        if isinstance(rollout, dict) and not _has_value(rollout.get("target")):
+            rollout = None
         # A flag with no value of its own is kept when its rollout can serve one, as in
         # the JavaScript SDK. Its rules go with the value they would replace.
         base: Optional[TargetData] = target if _has_value(target) else None
