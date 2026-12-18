@@ -57,6 +57,16 @@ def test_an_identifier_is_not_normalized() -> None:
     assert marker.digest("j\u00fcrgen") != marker.digest("ju\u0308rgen")
 
 
+def test_a_surrogate_pair_is_hashed_as_the_character_it_spells() -> None:
+    marker = IdentifierHash("sha256", SALT)
+
+    # As JavaScript and Dart read it: a high and a low surrogate together are one character.
+    assert marker.digest("j\u00fcrgen-\ud83d\ude00") == marker.digest("j\u00fcrgen-\U0001f600")
+    assert marker.digest("a\ud83d\ude00\ud800") == marker.digest("a\U0001f600\ufffd")
+    # Reversed, they are two lone surrogates.
+    assert marker.digest("\ude00\ud83d") == marker.digest("\ufffd\ufffd")
+
+
 def test_a_lone_surrogate_is_hashed_as_the_replacement_character() -> None:
     marker = IdentifierHash("sha256", SALT)
 

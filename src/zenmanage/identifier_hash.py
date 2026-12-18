@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from typing import Optional
 
 # The one algorithm this release can match. Its name covers the whole function: SHA-256 of the
 # UTF-8 bytes of ``salt + ":" + identifier``, written as 64 lowercase hex characters.
 ALGORITHM_SHA256 = "sha256"
-
-# A lone surrogate can't be written as UTF-8. JavaScript and Dart encode it as U+FFFD, so this
-# does too, and every SDK hashes the same bytes.
-_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 @dataclass(frozen=True)
@@ -66,5 +61,9 @@ class IdentifierHash:
         try:
             data = text.encode("utf-8")
         except UnicodeEncodeError:
-            data = _LONE_SURROGATE.sub("\ufffd", text).encode("utf-8")
+            # Surrogates can't be written as UTF-8. JavaScript and Dart read text as UTF-16, where
+            # a high and a low surrogate side by side are one character and a lone one becomes
+            # U+FFFD. Read it that way here, so every SDK hashes the same bytes.
+            repaired = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+            data = repaired.encode("utf-8")
         return hashlib.sha256(data).hexdigest()
