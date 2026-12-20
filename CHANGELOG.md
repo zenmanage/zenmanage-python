@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 2.2.0 - 2026-12-20
 
 - Added matching of hashed identifiers. The API is starting to list the identifiers of `context` and `segment` rules as SHA-256 digests in the rules file, for every key type, with an `identifier_hash` marker that carries the salt. This release hashes the evaluating context's identifier the same way (SHA-256 of `salt:identifier`, as given, in lowercase hex) and compares digests. A file without the marker behaves exactly as before. Rollouts still bucket on the raw identifier. A context with no identifier, an empty one, or no context at all matches no `context` or `segment` rule, negated ones included. A marker this release can't use (an unknown algorithm, or a salt that is missing, not text or empty) makes every `context` and `segment` rule match nothing and logs one warning; attribute rules, rollouts and flag values still work. The API sends hashed files only to releases that can match them, so older releases keep getting the readable file. (ZEN-2248)
 - Changed the key the SDK stores its rules under, from `zenmanage_rules` to `zenmanage_rules_v2`, so an older release never reads rules that hold digests. The first load after upgrading fetches the rules once. A custom cache needs no change unless it names the old key. `RuleEngine.evaluate()` takes an optional third argument, the marker, and `Flag.identifier_hash` carries it.
