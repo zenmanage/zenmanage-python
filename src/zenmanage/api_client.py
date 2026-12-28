@@ -46,7 +46,10 @@ def _describe(error: Exception) -> str:
     # urllib3 keeps the cause, such as a refused connection, apart from the URL.
     reason = getattr(error.args[0], "reason", None) if error.args else None
     text = type(error).__name__ + (f" (host: {host})" if host else "")
-    return f"{text}: {reason}" if reason else text
+    if reason is None:
+        return text
+    # One from an app's own session or adapter can have the address too. Then only its type is told.
+    return f"{text}: {type(reason).__name__ if '/' in str(reason) else reason}"
 
 
 class ApiClient:
