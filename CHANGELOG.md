@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file.
 - Fixed a custom cache that raises taking the evaluation down with it. The SDK logs a warning and goes on without the cache. (ZEN-1762)
 - Fixed the async client failing to load the rules or to send usage reports when it is used from one `asyncio.run()` after another. It reused an open connection of an event loop that had ended. Each event loop now has its own. (ZEN-1762)
 - Fixed a forked process using the open connections of its parent, for example a gunicorn worker with `--preload`. It now opens its own. (ZEN-1762)
+- Fixed the error of a rules request that can't connect or times out showing the full address of the rules file. Whoever has that address can read the file, and the error can end up in your logs or, through `single()`, in front of your users. It now names only the host. (ZEN-1762)
 
 ## 2.2.0 - 2026-12-20
 

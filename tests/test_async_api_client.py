@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from typing import Optional
@@ -315,3 +316,20 @@ async def test_report_usage_url_encodes_flag_key() -> None:
     assert client.last_post_url is not None
     assert "flag%2Fwith%2Fslashes" in client.last_post_url
     assert "/flag/with/slashes/" not in client.last_post_url
+
+
+def test_a_network_error_does_not_show_the_address_of_the_rules_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AsyncApiClient("srv_test")
+
+    async def cdn_url() -> str:
+        # Nothing listens on port 1.
+        return "https://127.0.0.1:1/private-part/rules.json"
+
+    monkeypatch.setattr(client, "_get_cdn_rules_url", cdn_url)
+
+    with pytest.raises(FetchRulesError) as raised:
+        asyncio.run(client.get_rules())
+
+    assert "private-part" not in str(raised.value)

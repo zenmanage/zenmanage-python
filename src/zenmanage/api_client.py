@@ -8,7 +8,7 @@ import os
 import time
 from functools import partial
 from typing import Optional, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -28,6 +28,28 @@ REJECTION_STATUSES = (401, 403, 404)
 REQUEST_TIMEOUT_SECONDS = 10
 USAGE_TIMEOUT_SECONDS = 5
 FLUSH_TIMEOUT_SECONDS = 10.0
+
+
+def _describe(error: Exception) -> str:
+    """The text of a failed rules request, with the host but not the full address.
+
+    ``requests`` puts the path of the URL in its messages. Whoever has the address of a rules file
+    can read it, and an app can show this text to its users.
+    """
+    if not isinstance(error, requests.RequestException) or isinstance(
+        error, requests.exceptions.JSONDecodeError
+    ):
+        return str(error)
+
+    url = getattr(error.request, "url", None)
+    host = urlsplit(url).hostname if isinstance(url, str) else None
+    # urllib3 keeps the cause, such as a refused connection, apart from the URL.
+    reason = getattr(error.args[0], "reason", None) if error.args else None
+    text = type(error).__name__ + (f" (host: {host})" if host else "")
+    if reason is None:
+        return text
+    # One from an app's own session or adapter can have the address too. Then only its type is told.
+    return f"{text}: {type(reason).__name__ if '/' in str(reason) else reason}"
 
 
 class ApiClient:
@@ -103,14 +125,15 @@ class ApiClient:
                 last_error = error
                 self._warning(
                     "Failed to fetch rules",
-                    extra={"attempt": attempt + 1, "error": str(error)},
+                    extra={"attempt": attempt + 1, "error": _describe(error)},
                 )
                 if isinstance(error, FetchRulesError) and error.status_code in REJECTION_STATUSES:
                     raise
 
         status_code = last_error.status_code if isinstance(last_error, FetchRulesError) else None
+        reason = _describe(last_error) if last_error else None
         raise FetchRulesError(
-            f"Failed to fetch rules after {MAX_RETRIES} attempts: {last_error}", status_code
+            f"Failed to fetch rules after {MAX_RETRIES} attempts: {reason}", status_code
         )
 
     def report_usage(
