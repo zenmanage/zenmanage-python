@@ -17,7 +17,7 @@ from zenmanage import AsyncZenmanage, ConfigBuilder, Context, InMemoryCache, Zen
 from zenmanage import async_api_client as async_module
 from zenmanage.api_client import ApiClient
 from zenmanage.async_api_client import AsyncApiClient
-from zenmanage.flag_manager_base import CACHE_KEY
+from zenmanage.rule_store import CACHE_KEY
 from zenmanage.usage_queue import UsageQueue
 
 RULES = {

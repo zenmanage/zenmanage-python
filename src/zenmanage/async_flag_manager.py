@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Optional
 
 from .async_api_client import FLUSH_TIMEOUT_SECONDS, AsyncApiClient
 from .cache import Cache
 from .context import Context
-from .errors import EvaluationError, FetchRulesError, InvalidRulesError
 from .flag import Flag
 from .flag_manager_base import BaseFlagManager
 from .rule_engine import RuleEngine
-from .types import KNOWN_FLAG_TYPES, FlagValue, Logger
+from .rule_store import AsyncRuleStore
+from .types import FlagValue, Logger
 
 
 class AsyncFlagManager(BaseFlagManager):
@@ -24,41 +23,36 @@ class AsyncFlagManager(BaseFlagManager):
         cache_ttl: int,
         logger: Optional[Logger] = None,
     ) -> None:
-        super().__init__(cache, rule_engine, cache_ttl, logger)
+        super().__init__(rule_engine, logger)
         self._api_client = api_client
-        self._load_lock = asyncio.Lock()
-        self._last_load_error: Optional[Exception] = None
+        # Every copy has the same store, so they share the rules and each load of them.
+        self._rules = AsyncRuleStore(api_client, cache, cache_ttl, logger)
 
     async def all(self) -> list[Flag]:
-        await self._ensure_rules_loaded()
-        return self._served_flags(self._flags or [])
+        """Evaluate every flag.
+
+        When the rules can't be loaded and there are none from before, these are the defaults of
+        ``with_defaults()``, or an empty list without any.
+        """
+        return self._served_flags(await self._rules.current())
 
     async def single(self, key: str, default_value: Optional[FlagValue] = None) -> Flag:
+        """Evaluate one flag.
+
+        A flag that is missing is served ``default_value``, or else the default for it from
+        ``with_defaults()``. Without either, this raises ``EvaluationError``.
+        """
         effective_default = self._resolve_effective_default(key, default_value)
-        flags = await self._load_flags_or_fall_back_to_defaults()
+        state = await self._rules.current()
 
-        for flag in flags:
-            if flag.key == key:
-                if flag.type not in KNOWN_FLAG_TYPES:
-                    self._warn_unknown_type_once(flag.key, flag.type)
-                    break
-                served = self._serve_flag(flag)
-                if served is None:
-                    break
-                await self.report_usage(key, self._usage_context(), effective_default)
-                return served
+        flag = self._served_flag(state, key)
+        if flag is None:
+            if effective_default is None:
+                raise self._not_found(state, key)
+            flag = self._create_flag_from_default(key, effective_default)
 
-        if effective_default is not None:
-            result = self._create_flag_from_default(key, effective_default)
-            await self.report_usage(key, self._usage_context(), effective_default)
-            return result
-
-        if self._last_load_error is not None:
-            raise EvaluationError(
-                f"Flag not found: {key} (rules failed to load: {self._last_load_error})"
-            ) from self._last_load_error
-
-        raise EvaluationError(f"Flag not found: {key}")
+        await self.report_usage(key, self._usage_context(), effective_default)
+        return flag
 
     async def report_usage(
         self,
@@ -77,49 +71,9 @@ class AsyncFlagManager(BaseFlagManager):
         return await self._api_client.flush_usage(timeout)
 
     async def refresh_rules(self) -> None:
-        """Reload flags from the API into this instance only.
+        """Load the rules from the API now, for this manager and every copy of it.
 
-        A manager obtained via ``with_context()``/``with_defaults()`` does
-        not share flag storage with the instance it was cloned from, so
-        refreshing one never affects the other.
+        The request is made after this was called, so a load that is in progress is waited for
+        first. If it fails this raises, and evaluations go on with the rules they had.
         """
-        async with self._load_lock:
-            await self._load_rules_from_api()
-
-    async def _ensure_rules_loaded(self) -> None:
-        if self._flags is not None:
-            return
-
-        async with self._load_lock:
-            if self._flags is not None:
-                return
-
-            cached_flags = self._load_cached_flags()
-            if cached_flags is not None:
-                self._flags = cached_flags
-                return
-
-            await self._load_rules_from_api()
-
-    async def _load_rules_from_api(self) -> None:
-        response = await self._api_client.get_rules()
-        self._set_flags_from_response(response)
-
-    async def _load_flags_or_fall_back_to_defaults(self) -> list[Flag]:
-        """Load the current flag set, falling back to an empty list (so callers
-        fall through to their own default handling) if rule-loading fails
-        outright, e.g. an invalid or unreachable environment key.
-        """
-        try:
-            await self._ensure_rules_loaded()
-        except (FetchRulesError, InvalidRulesError) as error:
-            self._last_load_error = error
-            if self._logger is not None:
-                self._logger.warning(
-                    "Failed to load rules, falling back to configured defaults: %s",
-                    error,
-                )
-            return []
-
-        self._last_load_error = None
-        return self._flags or []
+        await self._rules.refresh()

@@ -189,7 +189,7 @@ async def test_async_refresh_rules_writes_cache() -> None:
 
 
 @pytest.mark.asyncio
-async def test_clone_does_not_see_parent_refresh() -> None:
+async def test_clone_sees_parent_refresh() -> None:
     api = StubAsyncApiClient(
         [_base_flag(type="string", target={"value": {"value": {"string": "old"}}})]
     )
@@ -201,11 +201,11 @@ async def test_clone_does_not_see_parent_refresh() -> None:
     api.flags = [_base_flag(type="string", target={"value": {"value": {"string": "new"}}})]
     await manager.refresh_rules()
 
-    assert (await clone.single("new-ui")).as_string() == "old"
+    assert (await clone.single("new-ui")).as_string() == "new"
 
 
 @pytest.mark.asyncio
-async def test_parent_does_not_see_clone_refresh() -> None:
+async def test_parent_sees_clone_refresh() -> None:
     api = StubAsyncApiClient(
         [_base_flag(type="string", target={"value": {"value": {"string": "old"}}})]
     )
@@ -217,7 +217,7 @@ async def test_parent_does_not_see_clone_refresh() -> None:
     api.flags = [_base_flag(type="string", target={"value": {"value": {"string": "new"}}})]
     await clone.refresh_rules()
 
-    assert (await manager.single("new-ui")).as_string() == "old"
+    assert (await manager.single("new-ui")).as_string() == "new"
 
 
 @pytest.mark.asyncio

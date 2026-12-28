@@ -74,7 +74,7 @@ Remember to close the async client on shutdown:
 await zenmanage.aclose()
 ```
 
-`aclose()` also finishes the [usage reports](#usage-reporting) still being sent.
+`aclose()` also finishes the [usage reports](#usage-reporting) still being sent, and ends a load of the rules that is in progress.
 
 ### Roll Out a New Feature Gradually
 
@@ -180,6 +180,41 @@ for flag in zenmanage.flags().all():
     print(flag.key, flag.get_value())
 ```
 
+## Loading the rules
+
+The first evaluation loads the rules, and the first one after the cache TTL loads them again. The TTL is an hour unless you set it with `with_cache_ttl()`. Rules that come from the cache are used for the rest of their TTL. With a TTL of 0 the rules never expire, and only `refresh_rules()` replaces them.
+
+The call that loads the rules waits for them. During a reload, all other calls use the old rules and don't wait. There is never more than one load at a time.
+
+A manager and every copy made from it with `with_context()` or `with_defaults()` share the rules, so one load or refresh serves them all. Making a copy for each request costs no request to the API.
+
+`refresh_rules()` always asks the API, with a request made after you called it:
+
+```python
+zenmanage.flags().refresh_rules()        # sync client
+await zenmanage.flags().refresh_rules()  # async client
+```
+
+### When the API can't be reached
+
+- Flags keep the values they had. If there are no rules yet, `single()` serves your default and `all()` returns the entries of your defaults collection, or an empty list without one. Neither raises because a load failed. Only `single()` for a flag with no default raises `EvaluationError`, as it does for any missing flag, and the message gives the reason of the failed load.
+- After a failed load, no evaluation asks the API again for 30 seconds, or for the cache TTL if that is shorter. `refresh_rules()` doesn't wait. If it fails it raises, your flags keep the rules they had, and the 30 seconds start again.
+- Each failed load logs one warning to your logger. It gives the reason, and says if the old rules or your defaults are served.
+- An app that restarts uses the rules it last saved, also if they are older than the cache TTL. The API is still asked first. This needs a cache that survives a restart, such as the `filesystem` cache.
+- The call that tries again waits for the result. If the API accepts connections but never answers, that takes about 30 seconds: three tries of 10 seconds.
+
+### Time limits and forks
+
+In the sync client, a load runs on the thread of the call that needs it. If a worker's time limit or Ctrl+C interrupts that call, the exception goes to it as usual. That isn't a failed load: nothing is logged, there is no wait, and the next call loads the rules.
+
+A server can load the rules before it forks, as gunicorn does with `--preload`. Each worker starts with those rules and then loads its own.
+
+### Cancellation and event loops
+
+In the async client, a load runs as a task of its own. When a call to `single()`, `all()` or `refresh_rules()` is canceled, it stops at once and the load goes on for the others. A canceled call never counts as a failed load.
+
+You can make the client outside of an event loop, and use it from one `asyncio.run()` after another. It keeps the rules in between. A load that is still running when its loop ends is lost, and the next call starts another. Event loops that run at the same time in several threads share the rules too, but they can't wait for each other's loads. Until there are rules, each can load them.
+
 ## Usage reporting
 
 Each `single()` call reports the flag key, your context and your default, so Zenmanage can show which flags are in use. Reports are sent in the background, with a 5-second timeout, and never delay or fail an evaluation.
@@ -254,9 +289,11 @@ config = ConfigBuilder.from_environment().build()
 - `filesystem`: durable between process restarts
 - `null`: disables caching
 
-Custom cache objects are supported with `with_cache(...)` as long as they implement `get`, `set`, `has`, `delete`, and `clear`.
+Custom cache objects are supported with `with_cache(...)` as long as they implement `get`, `set`, `has`, `delete`, and `clear`. The async client calls them on the event loop, so they must not block for long.
 
-Rules are stored under the key `zenmanage_rules_v2`. Version 2.2.0 moved them from `zenmanage_rules`, so that a release that can't read hashed identifiers never reads rules that hold them. The first load after upgrading fetches the rules again. If a custom cache or a pre-warmed cache file names the old key, use the new one.
+The cache keeps the rules for 30 days past the TTL, for a restart while the API can't be reached. A custom cache gets that longer time as the `ttl_seconds` of `set`. It doesn't have to check how old the rules are, because the entry says when the API was asked for them, in the field `zenmanage_asked_at`. An entry without that field, such as a file you put there yourself, counts as new. With a TTL of 0, `set` gets 30 days, and a restart asks the API first and uses the saved rules only when that fails.
+
+Rules are stored under the key `zenmanage_rules_v3`. Version 2.2.0 used `zenmanage_rules_v2`, and those before it `zenmanage_rules`. The SDK doesn't read the old keys, so the first load after upgrading fetches the rules once. An app that goes back to an older version doesn't read the new key, so it never gets rules that were kept past the TTL. If a custom cache or a pre-warmed cache file names an old key, use the new one.
 
 ## Hashed identifiers
 

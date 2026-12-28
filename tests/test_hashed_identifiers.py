@@ -19,8 +19,8 @@ from zenmanage.cache import InMemoryCache
 from zenmanage.flag_manager import FlagManager
 from zenmanage.identifier_hash import IdentifierHash
 from zenmanage.rule_engine import RuleEngine
+from zenmanage.rule_store import CACHE_KEY
 
-CACHE_KEY = "zenmanage_rules_v2"
 SALT = "0123456789abcdef0123456789abcdef"
 MARKER = {"algorithm": "sha256", "salt": SALT}
 ROLLOUT_SALT = "hVGq3sYy0rZkXw2PbN7uJcLtE5aDmF1o"
@@ -559,7 +559,7 @@ async def test_a_second_manager_reads_the_marker_back_from_the_cache(kind: str) 
 
     second = Served(_file([]), "download", kind)
     second.cache = first.cache
-    second.manager._cache = first.cache
+    second.manager._rules._cache = first.cache
 
     assert await second.value(user("user-123")) == "matched"
     assert await second.value(user("user-456")) == "base"
@@ -576,7 +576,7 @@ async def test_rules_under_the_old_key_are_not_read(kind: str) -> None:
         json.dumps(_file([_context_flag("equal", "nobody", hashed=False)], marker=...)),
         300,
     )
-    served.manager._cache = served.cache = old
+    served.manager._rules._cache = served.cache = old
 
     # The old cache held an unhashed file. It is not read: the rules are fetched once, and saved
     # under the new key.

@@ -36,7 +36,11 @@ class AsyncZenmanage:
         return self._flag_manager
 
     async def aclose(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> None:
-        """Finish the usage reports being sent, waiting up to ``timeout`` seconds, and close."""
+        """Finish the usage reports being sent, waiting up to ``timeout`` seconds, and close.
+
+        A load of the rules that is in progress is ended.
+        """
+        await self._flag_manager._rules.stop()
         await self._api_client.aclose(timeout)
 
     def _create_cache(self, config: Config) -> Cache:
