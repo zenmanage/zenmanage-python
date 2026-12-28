@@ -333,7 +333,7 @@ def test_a_network_error_names_the_host_but_not_the_rules_file(
         assert "private-part" not in shown
 
 
-class FailureWithReason(Exception):
+class ReasonError(Exception):
     """Like the errors of urllib3, which ``requests`` wraps."""
 
     def __init__(self, reason: Exception) -> None:
@@ -348,11 +348,11 @@ class FailureWithReason(Exception):
         (requests.exceptions.InvalidURL("https:///private-part/rules.json"), "InvalidURL"),
         (requests.ConnectionError(), "ConnectionError"),
         (
-            requests.ConnectionError(FailureWithReason(OSError("no route to /private-part/r.json"))),
+            requests.ConnectionError(ReasonError(OSError("no /private-part/r.json"))),
             "ConnectionError: OSError",
         ),
         (
-            requests.ConnectionError(FailureWithReason(OSError("connection refused"))),
+            requests.ConnectionError(ReasonError(OSError("connection refused"))),
             "ConnectionError: connection refused",
         ),
     ],
