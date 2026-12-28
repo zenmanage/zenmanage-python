@@ -302,3 +302,63 @@ def test_report_usage_url_encodes_flag_key() -> None:
     assert session.last_post_url is not None
     assert "flag%2Fwith%2Fslashes" in session.last_post_url
     assert "/flag/with/slashes/" not in session.last_post_url
+
+
+class RecordingLogger(DummyLogger):
+    def __init__(self) -> None:
+        self.entries: list[str] = []
+
+    def warning(self, msg: object, *args: object, **kwargs: object) -> None:
+        self.entries.append(f"{msg} {args} {kwargs}")
+
+
+def test_a_network_error_names_the_host_but_not_the_rules_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logger = RecordingLogger()
+    client = ApiClient("srv_test", logger=logger)
+    # Nothing listens on port 1.
+    monkeypatch.setattr(
+        client, "_get_cdn_rules_url", lambda: "https://127.0.0.1:1/private-part/rules.json"
+    )
+
+    with pytest.raises(FetchRulesError) as raised:
+        client.get_rules()
+
+    text = str(raised.value)
+    assert "ConnectionError (host: 127.0.0.1): " in text
+    assert "refused" in text
+    assert len(logger.entries) == 3
+    for shown in [text, repr(raised.value), *logger.entries]:
+        assert "private-part" not in shown
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (requests.ReadTimeout("/private-part/rules.json timed out"), "ReadTimeout"),
+        (requests.exceptions.InvalidURL("https:///private-part/rules.json"), "InvalidURL"),
+        (requests.ConnectionError(), "ConnectionError"),
+    ],
+)
+def test_a_request_error_without_a_known_cause_gives_its_type(
+    error: requests.RequestException, expected: str
+) -> None:
+    class FailingSession(FakeSession):
+        def get(self, *args: object, **kwargs: object) -> FakeResponse:
+            raise error
+
+    client = ApiClient("srv_test", session=FailingSession([]))  # type: ignore[arg-type]
+
+    with pytest.raises(FetchRulesError, match=f"attempts: {expected}$"):
+        client.get_rules()
+
+
+def test_a_body_that_is_not_json_still_says_what_is_wrong() -> None:
+    error = requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
+    cdn = {"data": {"cdn": "https://cdn.example.com/", "path": "rules.json"}}
+    session = FakeSession([FakeResponse(200, cdn), FakeResponse(200, error)] * 3)
+    client = ApiClient("srv_test", session=session)  # type: ignore[arg-type]
+
+    with pytest.raises(FetchRulesError, match="Expecting value: line 1 column 1"):
+        client.get_rules()
