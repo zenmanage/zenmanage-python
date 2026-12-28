@@ -164,8 +164,10 @@ def test_a_wait_for_another_thread(sync_calls: SyncCalls, name: str) -> None:
 
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited:RuntimeWarning")
 @pytest.mark.parametrize("name", ["color", "refresh"])
-def test_a_load_on_an_event_loop(clock: Clock, name: str) -> None:
+def test_a_load_on_an_event_loop(monkeypatch: pytest.MonkeyPatch, clock: Clock, name: str) -> None:
     """Before Python 3.11, Ctrl+C raises wherever the event loop happens to be."""
+    # How long the next load waits for a lock that was left held.
+    monkeypatch.setattr("zenmanage.rule_store.LOOK_AGAIN_SECONDS", 0.001)
     api = FakeApi()
     calls = AsyncCalls()
     manager: Any = None

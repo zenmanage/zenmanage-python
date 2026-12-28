@@ -44,7 +44,9 @@ class AsyncApiClient:
         self._certificates = None if client else httpx.create_ssl_context()
         self.client = client or self._make_client()
         self._own_client = None if client else self.client
-        self._client_loop: Optional[asyncio.AbstractEventLoop] = None
+        # The client of each event loop. The first loop gets the one that was made here.
+        self._unused_clients = [self.client]
+        self._clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
 
         # Tasks and the semaphore belong to one event loop, so they are made on first use.
         self._usage_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -62,21 +64,26 @@ class AsyncApiClient:
         return httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS, verify=self._certificates or True)
 
     def _client_for_this_loop(self) -> httpx.AsyncClient:
-        """The HTTP client, or a new one when this is another event loop than last time.
+        """The HTTP client of the event loop that runs this.
 
-        A connection only works on the event loop it was opened on, and a client can keep one
-        open when a loop ends. A client that the SDK didn't make, or that was closed, is kept.
+        Each has its own, because a connection only works on the event loop it was opened on. A
+        client that the SDK didn't make, or that was closed, serves all of them.
         """
+        if self.client is not self._own_client or self.client.is_closed:
+            return self.client
         loop = asyncio.get_running_loop()
-        if (
-            self.client is self._own_client
-            and self._client_loop is not loop
-            and not self.client.is_closed
-        ):
-            if self._client_loop is not None:
-                self.client = self._own_client = self._make_client()
-            self._client_loop = loop
-        return self.client
+        client = self._clients.get(loop)
+        if client is None:
+            # Those of loops that have ended can't be closed any more, only let go of.
+            for other in list(self._clients):
+                if other.is_closed():
+                    self._clients.pop(other, None)
+            try:
+                client = self._unused_clients.pop()
+            except IndexError:
+                client = self._make_client()
+            self._clients[loop] = client
+        return client
 
     async def get_rules(self) -> RulesResponse:
         last_error: Optional[Exception] = None
@@ -222,6 +229,9 @@ class AsyncApiClient:
             for task in unfinished:
                 task.cancel()
             await asyncio.gather(*unfinished, return_exceptions=True)
+        # From here on every event loop gets this one, which is closed.
+        self.client = self._client_for_this_loop()
+        self._clients.clear()
         await self.client.aclose()
 
     def _is_valid_metadata_response(self, data: Any) -> bool:

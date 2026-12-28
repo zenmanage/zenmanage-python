@@ -199,7 +199,7 @@ await zenmanage.flags().refresh_rules()  # async client
 
 - Flags keep the values they had. If there are no rules yet, `single()` serves your default and `all()` returns the entries of your defaults collection, or an empty list without one. Neither raises because a load failed. Only `single()` for a flag with no default raises `EvaluationError`, as it does for any missing flag, and the message gives the reason of the failed load.
 - After a failed load, no evaluation asks the API again for 30 seconds, or for the cache TTL if that is shorter. `refresh_rules()` doesn't wait. If it fails it raises, your flags keep the rules they had, and the 30 seconds start again.
-- Each failed load logs one warning to your logger. It gives the reason, and says if the old rules or your defaults are served.
+- Each failed load logs one warning to your logger that gives the reason, and says if the old rules or your defaults are served. Each of its tries also logs `Failed to fetch rules`.
 - An app that restarts uses the rules it last saved, also if they are older than the cache TTL. The API is still asked first. This needs a cache that survives a restart, such as the `filesystem` cache.
 - The call that tries again waits for the result. If the API accepts connections but never answers, that takes about 30 seconds: three tries of 10 seconds.
 

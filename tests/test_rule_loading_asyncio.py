@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import logging
 import os
 import random
@@ -33,7 +34,9 @@ from zenmanage import (
     ConfigBuilder,
     DefaultsCollection,
     FetchRulesError,
+    InMemoryCache,
 )
+from zenmanage.rule_store import CACHE_KEY, AsyncRuleStore, RuleState
 
 pytestmark = pytest.mark.usefixtures("clock", "no_messages")
 
@@ -297,6 +300,11 @@ def test_an_exit_during_a_load_reaches_the_program(
 # --- Event loops ---
 
 
+def _saved_color(cache: InMemoryCache) -> str:
+    entry = json.loads(cache.get(CACHE_KEY) or "")
+    return entry["flags"][0]["target"]["value"]["value"]["string"]
+
+
 def _color_of(manager: Any) -> Any:
     async def color() -> str:
         return (await manager.single("color", "default")).as_string()
@@ -361,9 +369,9 @@ def test_a_loop_that_ends_during_a_load(
 
 def test_a_loop_that_goes_on_later_does_not_bring_back_older_rules(clock: Clock) -> None:
     """A loop can stop in the middle of a load, and run again after another loop has loaded."""
-    api = FakeApi()
+    api, cache = FakeApi(), InMemoryCache()
     paused, other = AsyncCalls(), AsyncCalls()
-    manager = paused.manager(api)
+    manager = paused.manager(api, cache=cache)
     api.hold()
     pending = paused.begin("color", manager)
     api.release()
@@ -373,8 +381,98 @@ def test_a_loop_that_goes_on_later_does_not_bring_back_older_rules(clock: Clock)
     assert pending.result() == "2"
     assert_colors(paused, managers_of(manager), "2")
     assert_colors(other, managers_of(manager), "2")
+    assert _saved_color(cache) == "2"
     paused.close()
     other.close()
+
+
+def test_a_loop_that_goes_on_later_has_rules_when_a_later_load_failed(clock: Clock) -> None:
+    api, cache = FakeApi(status=403), InMemoryCache()
+    paused, other = AsyncCalls(), AsyncCalls()
+    manager = paused.manager(api, ttl=60, cache=cache)
+    api.hold()
+    pending = paused.begin("color", manager)
+    api.release()
+
+    assert other.color(manager) == "default"
+    api.status = 200
+    assert pending.result() == "1"
+    assert_colors(other, managers_of(manager), "1")
+    assert _saved_color(cache) == "1"
+
+    # The load that failed was the last one, so the wait after it stays.
+    clock.advance(29)
+    assert_colors(other, managers_of(manager), "1")
+    clock.advance(1)
+    assert_colors(other, managers_of(manager), "3")
+    paused.close()
+    other.close()
+
+
+@pytest.mark.parametrize("place", ["memory", "cache"])
+def test_loads_of_two_loops_that_end_at_the_same_time(
+    monkeypatch: pytest.MonkeyPatch, clock: Clock, place: str
+) -> None:
+    """The second one ends while the first is about to replace the rules, in one of two places."""
+    first_is_there, second_ended = threading.Event(), threading.Event()
+
+    def pause_the_first(color: str) -> None:
+        if color == "1":
+            first_is_there.set()
+            second_ended.wait(0.2)  # it doesn't come before the first one is done
+
+    class SlowCache(InMemoryCache):
+        def set(self, key: str, value: str, ttl_seconds: int) -> None:
+            if place == "cache":
+                pause_the_first(json.loads(value)["flags"][0]["target"]["value"]["value"]["string"])
+            super().set(key, value, ttl_seconds)
+
+    def set_state(store: Any, state: RuleState) -> None:
+        if place == "memory" and state.rules is not None:
+            pause_the_first(state.rules.flags[0].as_string())
+        store.__dict__["state"] = state
+
+    in_memory = property(lambda store: store.__dict__["state"], set_state)
+    monkeypatch.setattr(AsyncRuleStore, "state", in_memory, raising=False)
+
+    api, cache = FakeApi(), SlowCache()
+    loops = [AsyncCalls(), AsyncCalls()]
+    manager = loops[0].manager(api, cache=cache)
+    api.hold()
+    first, second = (calls.begin("color", manager) for calls in loops)
+    api.release()
+
+    def end_the_second() -> None:
+        second.result()
+        second_ended.set()
+
+    threads = [threading.Thread(target=end, daemon=True) for end in (first.result, end_the_second)]
+    threads[0].start()
+    assert first_is_there.wait(GIVE_UP_SECONDS)
+    threads[1].start()
+    for thread in threads:
+        thread.join(GIVE_UP_SECONDS)
+        assert not thread.is_alive()
+
+    assert second_ended.is_set()
+    assert_colors(loops[0], managers_of(manager), "2")
+    assert _saved_color(cache) == "2"
+    for calls in loops:
+        calls.close()
+
+
+def test_a_lock_that_was_left_held_does_not_stop_loads(
+    monkeypatch: pytest.MonkeyPatch, calls: AsyncCalls
+) -> None:
+    """A signal handler that raises can leave one held (see ``rule_store.Turn``)."""
+    monkeypatch.setattr("zenmanage.rule_store.LOOK_AGAIN_SECONDS", 0.001)
+    api = FakeApi()
+    manager = calls.manager(api)
+    manager._rules._ending.acquire()
+    assert_colors(calls, managers_of(manager), "1")
+    assert not manager._rules._ending.locked()
+    calls.refresh(manager)
+    assert_colors(calls, managers_of(manager), "2")
 
 
 @pytest.mark.parametrize("status", [200, 403])
@@ -506,6 +604,42 @@ def test_connections_of_an_earlier_loop_are_not_used(api_server: ApiServer) -> N
     for run in (load_and_report, load_and_report, report, report, load_and_report):
         asyncio.run(run())
     assert api_server.reports == 5
+
+
+def test_every_event_loop_has_a_client_of_its_own() -> None:
+    api = AsyncApiClient("srv_test")
+
+    async def client() -> Any:
+        return api._client_for_this_loop()
+
+    loops = [asyncio.new_event_loop() for _ in range(3)]
+    clients = [loop.run_until_complete(client()) for loop in loops]
+    assert len(set(map(id, clients))) == 3
+    assert clients[0] is api.client
+    for _ in range(2):
+        assert [loop.run_until_complete(client()) for loop in loops] == clients
+
+    # One that ended is let go of.
+    for loop in loops:
+        loop.close()
+    for _ in range(5):
+        asyncio.run(client())
+    assert len(api._clients) == 1
+
+
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+def test_a_client_can_be_closed_on_another_loop(api_server: ApiServer) -> None:
+    api = AsyncApiClient("srv_test", api_endpoint=api_server.url)
+
+    async def report() -> None:
+        await api.report_usage("color")
+        assert await api.flush_usage()
+
+    asyncio.run(report())
+    asyncio.run(api.aclose())
+    asyncio.run(report())
+    assert api_server.reports == 1
+    assert api.client.is_closed
 
 
 def test_a_client_that_was_closed_stays_closed(api_server: ApiServer) -> None:

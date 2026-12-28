@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
-import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
-def test_a_load_can_be_interrupted_anywhere() -> None:
+TESTS = Path(__file__).with_name("interruptions.py")
+
+
+def _run_the_tests() -> None:
+    sys.exit(pytest.main(["-q", "--no-cov", "-p", "no:cacheprovider", str(TESTS)]))
+
+
+def test_a_load_can_be_interrupted_anywhere(monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever a signal handler raises, wherever it does: nobody waits forever for a load that
     was interrupted, and the next call can load the rules."""
-    without_coverage = {key: value for key, value in os.environ.items() if key[:3] != "COV"}
-    options = ["-q", "--no-cov", "-p", "no:cacheprovider"]
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", *options, "interruptions.py"],
-        cwd=Path(__file__).parent,
-        env=without_coverage,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    for name in list(os.environ):
+        if name.startswith("COV"):
+            monkeypatch.delenv(name)
+
+    process = multiprocessing.get_context("spawn").Process(target=_run_the_tests)
+    process.start()
+    process.join(120)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    assert process.exitcode == 0

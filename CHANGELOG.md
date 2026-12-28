@@ -13,9 +13,9 @@ All notable changes to this project are documented in this file.
 - Fixed an app that restarts while the API is down getting your defaults when the rules it had saved were older than the cache TTL. It now uses them. The API is still asked first, and the saved rules are used only when that fails. This needs a cache that survives a restart, such as the `filesystem` cache. (ZEN-1762)
 - Fixed every call to `single()` in an outage asking the API again, up to three times, and waiting for it. After a failed load, evaluations now wait 30 seconds before they ask again, or the cache TTL if that is shorter. Until then they use the old rules, or your defaults if there are none. (ZEN-1762)
 - Fixed the sync client loading the rules once for each thread that needed the first ones. Callers that need them at the same time now share one load, on either client. A refresh waits for a load in progress before it makes its own request. (ZEN-1762)
-- Fixed a failed load logging a warning for every call it served. It now logs one, which says why the load failed and if the old rules or your defaults are served. (ZEN-1762)
+- Fixed a failed load logging a warning for every call it served. It now logs one, which says why the load failed and if the old rules or your defaults are served. Each of its tries still logs `Failed to fetch rules`. (ZEN-1762)
 - Fixed a custom cache that raises taking the evaluation down with it. The SDK logs a warning and goes on without the cache. (ZEN-1762)
-- Fixed the async client failing to load the rules or to send usage reports when it is used from one `asyncio.run()` after another. It reused an open connection of an event loop that had ended. (ZEN-1762)
+- Fixed the async client failing to load the rules or to send usage reports when it is used from one `asyncio.run()` after another. It reused an open connection of an event loop that had ended. Each event loop now has its own. (ZEN-1762)
 - Fixed a forked process using the open connections of its parent, for example a gunicorn worker with `--preload`. It now opens its own. (ZEN-1762)
 
 ## 2.2.0 - 2026-12-20

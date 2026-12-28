@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
-import pickle
 import random
 import signal
 import threading
@@ -456,7 +456,7 @@ def test_a_child_uses_the_session_it_was_given() -> None:
 
 
 def test_a_client_can_still_be_sent_to_another_process(calls: SyncCalls) -> None:
-    """``multiprocessing`` pickles what it passes to a process that it doesn't fork."""
+    """It is, when it is an argument of a process that isn't forked."""
     config = ConfigBuilder.create().with_environment_token("srv_test").build()
     client = Zenmanage(config)
     api = FakeApi(status=403)
@@ -464,7 +464,10 @@ def test_a_client_can_still_be_sent_to_another_process(calls: SyncCalls) -> None
     assert client.flags().with_context(client.flags()._context).all() == []
     client._api_client.session = None  # type: ignore[assignment]
 
-    copy = pickle.loads(pickle.dumps(client))
+    receiver, sender = multiprocessing.Pipe(duplex=False)
+    with receiver, sender:
+        sender.send(client)
+        copy = receiver.recv()
 
     assert copy.flags().all() == []  # still in the wait, so it doesn't ask
     copy._api_client.session = FakeApi()

@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Generic, NoReturn, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Generic, NoReturn, Optional, TypeVar
 
 from .cache import Cache
 from .errors import FetchRulesError, ZenmanageError
@@ -113,6 +113,7 @@ class Load:
 
 
 T = TypeVar("T", bound="Turn")
+R = TypeVar("R")
 
 
 class Turn:
@@ -220,7 +221,8 @@ class BaseRuleStore(Generic[T]):
     def _use_response(self, load: Load, response: RulesResponse, asked_at: float) -> None:
         rules = self._read_rules(response, asked_at)
         self._end(load, RuleState(rules, time.monotonic() + self._lifetime, number=load.number))
-        self._save(response, asked_at)
+        if self.state.rules is rules:
+            self._save(response, asked_at)
 
     def _use_old_rules(self, load: Load, error: Exception) -> None:
         """Start the wait after a load that failed, and log it.
@@ -258,9 +260,13 @@ class BaseRuleStore(Generic[T]):
         self._warn(message, _reason(error))
 
     def _end(self, load: Load, state: RuleState) -> None:
-        # An event loop that was stopped during a load can go on after another loop has loaded.
-        if state.number > self.state.number:
-            self.state = state
+        last = self.state
+        if state.number < last.number:
+            # A later load has ended first, on another event loop. If it failed, this one can still
+            # have the newest rules. The wait after that one stays.
+            has_newest = state.rules is not None and state.rules.newer_than(last.rules)
+            state = replace(last, rules=state.rules) if has_newest else last
+        self.state = state
         load.ended = True
 
     # --- The cache ---
@@ -538,6 +544,8 @@ class AsyncRuleStore(BaseRuleStore[TaskTurn]):
     ) -> None:
         super().__init__(cache, cache_ttl, logger)
         self._api_client = api_client
+        # Event loops in several threads can end loads at the same time.
+        self._ending = threading.Lock()
 
     async def current(self) -> RuleState:
         """The rules to evaluate with, loaded first when they are due."""
@@ -611,16 +619,28 @@ class AsyncRuleStore(BaseRuleStore[TaskTurn]):
             turn.ended = True
 
     async def _load(self, load: Load) -> None:
-        if self._use_saved_rules(load):
+        if self._one_at_a_time(self._use_saved_rules, load):
             return
         asked_at = time.time()
         try:
             response = await self._api_client.get_rules()
         # No caller runs the load, so an error that isn't about it can't be meant for one.
         except Exception as error:
-            self._use_old_rules(load, error)
+            self._one_at_a_time(self._use_old_rules, load, error)
         else:
-            self._use_response(load, response, asked_at)
+            self._one_at_a_time(self._use_response, load, response, asked_at)
+
+    def _one_at_a_time(self, use: Callable[..., R], *result: Any) -> R:
+        """Use the result of a load while no other event loop does."""
+        lock = self._ending
+        if lock.acquire(timeout=LOOK_AGAIN_SECONDS):
+            try:
+                return use(*result)
+            finally:
+                lock.release()
+        # An interruption can leave it held (see ``Turn``), so nothing waits for it forever.
+        self._ending = threading.Lock()
+        return use(*result)
 
 
 def _raise(error: BaseException) -> NoReturn:
