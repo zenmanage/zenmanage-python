@@ -3,31 +3,23 @@
 from __future__ import annotations
 
 import copy
-import json
 from typing import Optional, TypeVar
 
-from .cache import Cache
 from .context import Context
 from .defaults_collection import DefaultsCollection
+from .errors import EvaluationError
 from .flag import Flag
-from .identifier_hash import IdentifierHash
 from .rollout import is_in_bucket
 from .rule_engine import RuleEngine
+from .rule_store import RuleState
 from .types import (
     KNOWN_FLAG_TYPES,
-    FlagData,
     FlagType,
     FlagValue,
     Logger,
-    RulesResponse,
     TargetData,
     ValueWrapper,
 )
-
-# 2.2.0, the release that matches hashed identifiers, moved the key. Rules saved under it can hold
-# digests in place of identifiers, which an older release would compare to raw identifiers, so an
-# older release must never read them. It reads only the old key.
-CACHE_KEY = "zenmanage_rules_v2"
 
 T = TypeVar("T", bound="BaseFlagManager")
 
@@ -35,50 +27,33 @@ T = TypeVar("T", bound="BaseFlagManager")
 class BaseFlagManager:
     """Holds the flag-lookup, type-parsing, and default-fallback logic shared by
     the sync and async flag managers. Subclasses own I/O (loading rules, reporting
-    usage) and must set ``self._api_client`` themselves, since its type differs
-    between the sync and async clients.
+    usage) and must set ``self._api_client`` and ``self._rules`` themselves, since
+    their types differ between the sync and async clients.
     """
 
-    def __init__(
-        self,
-        cache: Cache,
-        rule_engine: RuleEngine,
-        cache_ttl: int,
-        logger: Optional[Logger] = None,
-    ) -> None:
-        self._cache = cache
+    def __init__(self, rule_engine: RuleEngine, logger: Optional[Logger] = None) -> None:
         self._rule_engine = rule_engine
-        self._cache_ttl = cache_ttl
         self._logger = logger
 
-        self._flags: Optional[list[Flag]] = None
         self._context = Context("anonymous")
         self._defaults = DefaultsCollection()
         self._warned_unknown_types: set[str] = set()
-        self._warned_unreadable_flags: set[str] = set()
-        # A set, so the clones of ``with_context()`` share it and warn once between them.
-        self._warned_identifier_hash: set[str] = set()
 
     def with_context(self: T, context: Context) -> T:
-        """Return a clone of this manager scoped to ``context``.
+        """Return a copy of this manager that evaluates flags for ``context``.
 
-        The clone snapshots the parent's currently-loaded flags at the moment
-        it's created. Calling ``refresh_rules()`` on either the clone or the
-        parent afterwards only updates that instance — the two do not share
-        state, so the other keeps evaluating against the flags it already
-        had. This is intentional: it keeps a scoped manager's results stable
-        for its lifetime instead of shifting underfoot from an unrelated
-        refresh elsewhere.
+        The copy shares the rules with this manager: when either of them loads or refreshes
+        the rules, both evaluate with the new ones. Making one costs no request, so an app can
+        make a copy for each request it handles.
         """
         clone = copy.copy(self)
         clone._context = context
         return clone
 
     def with_defaults(self: T, defaults: DefaultsCollection) -> T:
-        """Return a clone of this manager scoped to ``defaults``.
+        """Return a copy of this manager that falls back to ``defaults``.
 
-        See ``with_context()`` for the clone/refresh isolation semantics —
-        they apply identically here.
+        It shares the rules with this manager, as a copy made by ``with_context()`` does.
         """
         clone = copy.copy(self)
         clone._defaults = defaults
@@ -112,73 +87,6 @@ class BaseFlagManager:
                 flag_type,
             )
 
-    def _read_identifier_hash(self, marker: object) -> Optional[IdentifierHash]:
-        """The marker of a rules file, from the value of its ``identifier_hash`` field."""
-        identifier_hash = IdentifierHash.from_marker(marker)
-        if (
-            identifier_hash is not None
-            and not identifier_hash.is_usable
-            and not self._warned_identifier_hash
-        ):
-            self._warned_identifier_hash.add("unusable")
-            if self._logger is not None:
-                self._logger.warning(
-                    "The rules file lists identifiers as digests with an algorithm this SDK "
-                    "release can't use (%r) or a salt it can't read. Context and segment rules "
-                    "match nothing until it is upgraded; attribute rules, rollouts and flag "
-                    "values still work.",
-                    identifier_hash.algorithm,
-                )
-        return identifier_hash
-
-    def _parse_flags(
-        self, entries: list[FlagData], identifier_hash: Optional[IdentifierHash] = None
-    ) -> list[Flag]:
-        """Read the flags of a rules file, leaving out any this SDK can't read.
-
-        A flag left out is treated as missing, so one bad entry doesn't take the others
-        down with it. Each flag keeps the file's marker, so the two are never apart.
-        """
-        flags: list[Flag] = []
-        for entry in entries:
-            try:
-                flags.append(Flag.from_dict(entry, identifier_hash))
-            except (KeyError, TypeError, ValueError, OverflowError):
-                self._warn_unreadable_flag_once(entry)
-        return flags
-
-    def _warn_unreadable_flag_once(self, entry: object) -> None:
-        key = str(entry.get("key", "unknown")) if isinstance(entry, dict) else "unknown"
-        if key in self._warned_unreadable_flags:
-            return
-        self._warned_unreadable_flags.add(key)
-        if self._logger is not None:
-            self._logger.warning(
-                "Flag %r can't be read from the rules file; it is treated as missing, so the "
-                "caller's default is served.",
-                key,
-            )
-
-    def _load_cached_flags(self) -> Optional[list[Flag]]:
-        cached = self._cache.get(CACHE_KEY)
-        if cached is None:
-            return None
-        try:
-            data = json.loads(cached)
-            if isinstance(data, dict) and isinstance(data.get("flags"), list):
-                return self._parse_flags(
-                    data["flags"], self._read_identifier_hash(data.get("identifier_hash"))
-                )
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-            pass
-        return None
-
-    def _set_flags_from_response(self, response: RulesResponse) -> None:
-        self._flags = self._parse_flags(
-            response["flags"], self._read_identifier_hash(response.get("identifier_hash"))
-        )
-        self._cache.set(CACHE_KEY, json.dumps(response), self._cache_ttl)
-
     def _usage_context(self) -> Optional[Context]:
         if (
             self._context.type == "anonymous"
@@ -210,9 +118,34 @@ class BaseFlagManager:
             )
         return None
 
-    def _served_flags(self, flags: list[Flag]) -> list[Flag]:
-        served = (self._serve_flag(flag) for flag in self._known_type_flags(flags))
+    def _served_flags(self, state: RuleState) -> list[Flag]:
+        """Every flag as this context is served it, or the defaults when there are no rules."""
+        if state.rules is None:
+            defaults = ((key, self._defaults.get(key)) for key in self._defaults.keys())
+            return [
+                self._create_flag_from_default(key, value)
+                for key, value in defaults
+                if value is not None
+            ]
+        served = (self._serve_flag(flag) for flag in self._known_type_flags(state.rules.flags))
         return [flag for flag in served if flag is not None]
+
+    def _served_flag(self, state: RuleState, key: str) -> Optional[Flag]:
+        """The flag with this key as this context is served it, or ``None`` when it is missing."""
+        flag = None if state.rules is None else state.rules.by_key.get(key)
+        if flag is None:
+            return None
+        if flag.type not in KNOWN_FLAG_TYPES:
+            self._warn_unknown_type_once(flag.key, flag.type)
+            return None
+        return self._serve_flag(flag)
+
+    def _not_found(self, state: RuleState, key: str) -> EvaluationError:
+        if state.error is None:
+            return EvaluationError(f"Flag not found: {key}")
+        error = EvaluationError(f"Flag not found: {key} (rules failed to load: {state.error})")
+        error.__cause__ = state.error
+        return error
 
     def _evaluate_flag(self, flag: Flag) -> Optional[Flag]:
         """The flag with the target and rules that apply to this context.

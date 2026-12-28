@@ -40,7 +40,13 @@ class AsyncApiClient:
         self.base_url = api_endpoint.rstrip("/")
         self.enable_usage_reporting = enable_usage_reporting
         self.logger = logger
-        self.client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
+        # Reading the certificates takes most of the time to make a client, so clients share them.
+        self._certificates = None if client else httpx.create_ssl_context()
+        self.client = client or self._make_client()
+        self._own_client = None if client else self.client
+        # The client of each event loop. The first loop gets the one that was made here.
+        self._unused_clients = [self.client]
+        self._clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
 
         # Tasks and the semaphore belong to one event loop, so they are made on first use.
         self._usage_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -53,6 +59,31 @@ class AsyncApiClient:
             "X-ZEN-API-KEY": environment_token,
             "X-ZEN-CLIENT-AGENT": f"{CLIENT_AGENT}/{SDK_VERSION}",
         }
+
+    def _make_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS, verify=self._certificates or True)
+
+    def _client_for_this_loop(self) -> httpx.AsyncClient:
+        """The HTTP client of the event loop that runs this.
+
+        Each has its own, because a connection only works on the event loop it was opened on. A
+        client that the SDK didn't make, or that was closed, serves all of them.
+        """
+        if self.client is not self._own_client or self.client.is_closed:
+            return self.client
+        loop = asyncio.get_running_loop()
+        client = self._clients.get(loop)
+        if client is None:
+            # Those of loops that have ended can't be closed any more, only let go of.
+            for other in list(self._clients):
+                if other.is_closed():
+                    self._clients.pop(other, None)
+            try:
+                client = self._unused_clients.pop()
+            except IndexError:
+                client = self._make_client()
+            self._clients[loop] = client
+        return client
 
     async def get_rules(self) -> RulesResponse:
         last_error: Optional[Exception] = None
@@ -68,7 +99,7 @@ class AsyncApiClient:
                     await asyncio.sleep(delay)
 
                 cdn_url = await self._get_cdn_rules_url()
-                response = await self.client.get(
+                response = await self._client_for_this_loop().get(
                     cdn_url,
                     headers={"Accept": "application/json"},
                 )
@@ -157,13 +188,14 @@ class AsyncApiClient:
         # The limit leaves connections in the pool for rules requests.
         async with slots:
             try:
-                await self.client.post(url, headers=headers, timeout=USAGE_TIMEOUT_SECONDS)
+                client = self._client_for_this_loop()
+                await client.post(url, headers=headers, timeout=USAGE_TIMEOUT_SECONDS)
             except Exception as error:
                 self._debug("Failed to report usage", extra={"key": key, "error": str(error)})
 
     async def _get_cdn_rules_url(self) -> str:
         url = f"{self.base_url}{RULES_PATH}"
-        response = await self.client.get(url, headers=self.headers)
+        response = await self._client_for_this_loop().get(url, headers=self.headers)
 
         if response.status_code >= 400:
             raise FetchRulesError(
@@ -197,6 +229,9 @@ class AsyncApiClient:
             for task in unfinished:
                 task.cancel()
             await asyncio.gather(*unfinished, return_exceptions=True)
+        # From here on every event loop gets this one, which is closed.
+        self.client = self._client_for_this_loop()
+        self._clients.clear()
         await self.client.aclose()
 
     def _is_valid_metadata_response(self, data: Any) -> bool:

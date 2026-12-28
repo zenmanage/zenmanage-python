@@ -15,8 +15,8 @@ from zenmanage.errors import EvaluationError
 from zenmanage.flag import Flag
 from zenmanage.flag_manager import FlagManager
 from zenmanage.rule_engine import RuleEngine
+from zenmanage.rule_store import CACHE_KEY
 
-CACHE_KEY = "zenmanage_rules_v2"
 USER = Context.single("user", "user-1")
 
 

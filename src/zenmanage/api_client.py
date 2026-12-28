@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import os
 import time
 from functools import partial
 from typing import Optional, cast
@@ -41,6 +43,8 @@ class ApiClient:
         self.enable_usage_reporting = enable_usage_reporting
         self.logger = logger
         self.session = session or requests.Session()
+        self._own_session = None if session else self.session
+        self._session_process = os.getpid()
 
         self.headers = {
             "Accept": "application/json",
@@ -48,6 +52,17 @@ class ApiClient:
             "X-ZEN-API-KEY": environment_token,
             "X-ZEN-CLIENT-AGENT": f"{CLIENT_AGENT}/{SDK_VERSION}",
         }
+
+    def _session_for_this_process(self) -> requests.Session:
+        """The HTTP session, or a copy of it with no open connections in a forked process.
+
+        A server that loads the rules before it forks would share its open connection with every
+        worker. A session that the SDK didn't make is kept.
+        """
+        if self.session is self._own_session and self._session_process != os.getpid():
+            self.session = self._own_session = copy.deepcopy(self.session)
+            self._session_process = os.getpid()
+        return self.session
 
     def get_rules(self) -> RulesResponse:
         last_error: Optional[Exception] = None
@@ -63,7 +78,7 @@ class ApiClient:
                     time.sleep(delay)
 
                 cdn_url = self._get_cdn_rules_url()
-                response = self.session.get(
+                response = self._session_for_this_process().get(
                     cdn_url,
                     headers={"Accept": "application/json"},
                     timeout=REQUEST_TIMEOUT_SECONDS,
@@ -138,13 +153,17 @@ class ApiClient:
 
     def _send_usage(self, key: str, url: str, headers: dict[str, str]) -> None:
         try:
-            self.session.post(url, headers=headers, timeout=USAGE_TIMEOUT_SECONDS)
+            self._session_for_this_process().post(
+                url, headers=headers, timeout=USAGE_TIMEOUT_SECONDS
+            )
         except Exception as error:
             self._debug("Failed to report usage", extra={"key": key, "error": str(error)})
 
     def _get_cdn_rules_url(self) -> str:
         url = f"{self.base_url}{RULES_PATH}"
-        response = self.session.get(url, headers=self.headers, timeout=REQUEST_TIMEOUT_SECONDS)
+        response = self._session_for_this_process().get(
+            url, headers=self.headers, timeout=REQUEST_TIMEOUT_SECONDS
+        )
 
         if response.status_code >= 400:
             raise FetchRulesError(

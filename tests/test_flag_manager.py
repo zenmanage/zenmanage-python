@@ -174,21 +174,20 @@ def test_refresh_rules_fetches_again() -> None:
     assert cache.saved is not None
 
 
-def test_clone_does_not_see_parent_refresh() -> None:
+def test_clone_sees_parent_refresh() -> None:
     api = StubApiClient([_base_flag(type="string", target={"value": {"value": {"string": "old"}}})])
     manager = FlagManager(api, StubCache(), RuleEngine(), 300)
     clone = manager.with_context(Context.single("user", "u1"))
 
-    # Force the clone's own snapshot to load before the parent refreshes.
     clone.single("new-ui")
 
     api.flags = [_base_flag(type="string", target={"value": {"value": {"string": "new"}}})]
     manager.refresh_rules()
 
-    assert clone.single("new-ui").as_string() == "old"
+    assert clone.single("new-ui").as_string() == "new"
 
 
-def test_parent_does_not_see_clone_refresh() -> None:
+def test_parent_sees_clone_refresh() -> None:
     api = StubApiClient([_base_flag(type="string", target={"value": {"value": {"string": "old"}}})])
     manager = FlagManager(api, StubCache(), RuleEngine(), 300)
     clone = manager.with_context(Context.single("user", "u1"))
@@ -198,7 +197,7 @@ def test_parent_does_not_see_clone_refresh() -> None:
     api.flags = [_base_flag(type="string", target={"value": {"value": {"string": "new"}}})]
     clone.refresh_rules()
 
-    assert manager.single("new-ui").as_string() == "old"
+    assert manager.single("new-ui").as_string() == "new"
 
 
 def test_all_returns_evaluated_flags() -> None:
