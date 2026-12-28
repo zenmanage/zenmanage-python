@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 2.3.0 - 2026-12-28
 
 - Changed when the rules are loaded: they are loaded again after the cache TTL, which is an hour unless you set it. Before, a manager that had loaded its rules kept them until you called `refresh_rules()` or restarted the app. The first call after the TTL waits for the new rules, and other calls use the old ones in the meantime. Rules read from the cache are used for the rest of their TTL. With a TTL of 0 the rules still never expire. (ZEN-1762)
 - Changed copies to share the rules. A manager and every copy made from it with `with_context()` or `with_defaults()` now have one set of rules, so a refresh or reload by one of them reaches all of them, also copies made before. Before, a copy kept the rules it was made with, and a copy made before the first load loaded its own. (ZEN-1762)
