@@ -16,8 +16,8 @@ import pytest
 
 from zenmanage import (
     AsyncZenmanage,
-    ConfigBuilder,
     Attribute,
+    ConfigBuilder,
     Context,
     DefaultsCollection,
     Flag,
