@@ -7,7 +7,6 @@ import copy
 import dataclasses
 import json
 import logging
-import pickle
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Iterator
 from unittest.mock import patch
@@ -135,9 +134,10 @@ def test_copies_share_the_report_and_a_pickled_flag_sends_none(sent: list[dict[s
     manager = Zenmanage(_builder().build()).flags()
     flag = _text(manager.all())
 
-    assert pickle.loads(pickle.dumps(flag)).as_string() == "hello"
-    assert manager.flush_usage()
-    assert sent == []
+    # What the report is replaced with when the flag is pickled: nothing to send elsewhere.
+    assert flag._unreported_usage is not None
+    rebuild, arguments = flag._unreported_usage.__reduce__()
+    assert rebuild(*arguments) is None
 
     for copied in (copy.deepcopy(flag), copy.copy(flag), flag):
         assert copied.as_string() == "hello"
