@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 import pytest
 from rule_loading import (
@@ -164,14 +164,15 @@ def test_newer_saved_rules_replace_older_ones_when_a_reload_fails(
     assert_colors(calls, managers_of(refreshing), "1")
 
 
+class ReadOnly(InMemoryCache):
+    def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        raise PermissionError("read-only")
+
+    def delete(self, key: str) -> None:
+        raise PermissionError("read-only")
+
+
 def test_older_saved_rules_never_replace_newer_ones(calls: Calls, clock: Clock) -> None:
-    class ReadOnly(InMemoryCache):
-        def set(self, key: str, value: str, ttl_seconds: int) -> None:
-            raise PermissionError("read-only")
-
-        def delete(self, key: str) -> None:
-            raise PermissionError("read-only")
-
     api, cache = FakeApi(), InMemoryCache()
     _save_rules(calls, api, cache)
     clock.advance(HOUR + 1)
@@ -182,6 +183,88 @@ def test_older_saved_rules_never_replace_newer_ones(calls: Calls, clock: Clock) 
     clock.advance(HOUR + 1)
     api.status = 403
     assert_colors(calls, managers_of(manager), "2")
+
+
+def _save_color(cache: Cache, color: str, asked_at: object) -> None:
+    """An entry as another process saves it."""
+    cache.set(CACHE_KEY, json.dumps({**color_file(color), TIME_FIELD: asked_at}), 1000 * DAY)
+
+
+def _saved_color(cache: Cache) -> object:
+    entry = json.loads(cache.get(CACHE_KEY) or "")
+    return entry["flags"][0]["target"]["value"]["value"]["string"]
+
+
+@pytest.mark.parametrize("ttl", [HOUR, 0])
+def test_a_slow_load_leaves_newer_rules_that_another_process_saved(
+    calls: Calls, clock: Clock, ttl: int
+) -> None:
+    """Processes that share a cache can load the rules at the same time (ZEN-2785)."""
+    api, cache = FakeApi(), InMemoryCache()
+
+    def save_newer() -> None:
+        clock.advance(5)
+        _save_color(cache, "newer", clock.time())
+
+    api.during_request = save_newer
+    manager = calls.manager(api, ttl, cache)
+    assert_colors(calls, managers_of(manager), "newer")
+    assert _saved_color(cache) == "newer"
+
+    api.during_request = lambda: None
+    clock.advance(HOUR - 1)
+    assert_colors(calls, managers_of(manager), "newer")
+    clock.advance(2)
+    assert_colors(calls, managers_of(manager), "2" if ttl else "newer")
+
+
+def test_a_slow_load_replaces_older_rules_that_another_process_saved(
+    calls: Calls, clock: Clock
+) -> None:
+    api, cache = FakeApi(), InMemoryCache()
+    older = clock.time() - 1
+    api.during_request = lambda: _save_color(cache, "older", older)
+    assert_colors(calls, managers_of(calls.manager(api, cache=cache)), "1")
+    assert _saved_color(cache) == "1"
+
+
+@pytest.mark.parametrize("restarts", [False, True])
+@pytest.mark.parametrize("hours_back", [[2], [2, 0], [2, -3, 2]])
+def test_replaced_rules_do_not_come_back_when_the_clock_was_set_back(
+    calls: Calls, clock: Clock, hours_back: list[int], restarts: bool
+) -> None:
+    """The cache still has them, with a later time, because it can't be written (ZEN-2792)."""
+    api, cache = FakeApi(), ReadOnly()
+    InMemoryCache.set(
+        cache, CACHE_KEY, json.dumps({**color_file("old"), TIME_FIELD: clock.time()}), 1000 * DAY
+    )
+    manager = calls.manager(api, cache=cache)
+    assert_colors(calls, managers_of(manager), "old")
+
+    if restarts:
+        manager = calls.manager(api, cache=cache)
+    for hours in hours_back:
+        clock.set_back(hours * HOUR)
+        clock.advance(5)
+        calls.refresh(manager)
+        assert_colors(calls, managers_of(manager), str(api.asked))
+    newest = str(api.asked)
+
+    clock.advance(2 * HOUR)
+    api.status = 403
+    assert_colors(calls, managers_of(manager), newest)
+
+
+@pytest.mark.parametrize("ahead", [31, 1000 * DAY])
+def test_saved_rules_from_far_ahead_count_as_old(calls: Calls, clock: Clock, ahead: int) -> None:
+    api, cache = FakeApi(), InMemoryCache()
+    _save_color(cache, "ahead", clock.time() + ahead)
+    assert_colors(calls, managers_of(calls.manager(api, cache=cache)), "1")
+    assert _saved_color(cache) == "1"
+
+    _save_color(cache, "ahead", clock.time() + ahead)
+    api.status = 403
+    assert_colors(calls, managers_of(calls.manager(api, cache=cache)), "ahead")
 
 
 class RecordingCache(InMemoryCache):
@@ -316,17 +399,6 @@ def test_an_entry_with_a_time_that_makes_no_sense_counts_as_old(calls: Calls, st
 
     assert_colors(calls, [calls.manager(FakeApi(status=403), cache=cache)], "odd")
     assert_colors(calls, [calls.manager(FakeApi(), cache=cache)], "1")
-
-
-def test_an_entry_from_the_future_counts_as_new(calls: Calls, clock: Clock) -> None:
-    """A clock can be set back. Such an entry is good for one TTL, not until its time has come."""
-    api, cache = FakeApi(), InMemoryCache()
-    entry: dict[str, Any] = {**color_file("future"), TIME_FIELD: clock.time() + 10 * DAY}
-    cache.set(CACHE_KEY, json.dumps(entry), DAY)
-    manager = calls.manager(api, cache=cache)
-    assert_colors(calls, [manager], "future")
-    clock.advance(HOUR + 1)
-    assert_colors(calls, [manager], "1")
 
 
 @pytest.mark.parametrize("entry", ["{", "[]", "null", '{"flags": {}}', '{"version": "1"}', "3"])

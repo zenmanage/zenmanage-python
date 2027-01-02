@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file.
 ## Unreleased
 
 - Changed `all()`: **a flag it returns now reports usage the first time its value is read.** Before, flags read through `all()` were never reported, so an app that loads every flag at start looked as if it used none. The report is the one `single()` sends, with the context and defaults the manager had when you called `all()`. It is sent once per returned flag, in the background, and only if usage reporting is on. Calling `all()`, reading a flag's key, name or type, `to_dict()`, `==` and `repr()` report nothing. Code that reads the value of every flag now marks every flag as used. (ZEN-1076)
+- Fixed a slow load putting older rules back over newer ones that another process saved in the same cache. The SDK reads the cache once more before it saves, and uses the newer rules. (ZEN-2785)
+- Fixed old saved rules replacing newer ones in memory when the clock was set back and saving the rules failed. (ZEN-2792)
+- Fixed saved rules with a time more than 30 seconds ahead, which a clock that was set back leaves behind, counting as new until that time comes. They are used only when the API can't be reached. (ZEN-2792)
 
 ## 2.3.0 - 2026-12-28
 
