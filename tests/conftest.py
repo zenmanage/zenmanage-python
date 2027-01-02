@@ -22,12 +22,13 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Any:
     return use_clock(monkeypatch)
 
 
-@pytest.fixture(params=["sync", "async"])
+@pytest.fixture(params=["sync", "async", "async cache"])
 def calls(request: pytest.FixtureRequest) -> Iterator[Any]:
-    """A way to call each of the two managers. A test that takes it runs on both."""
-    from rule_loading import AsyncCalls, SyncCalls
+    """A way to call each of the two managers. A test that takes it runs on both, and on the async
+    one also with a cache that has to be awaited."""
+    from rule_loading import AsyncCacheCalls, AsyncCalls, SyncCalls
 
-    made = SyncCalls() if request.param == "sync" else AsyncCalls()
+    made = {"sync": SyncCalls, "async": AsyncCalls, "async cache": AsyncCacheCalls}[request.param]()
     yield made
     made.close()
 

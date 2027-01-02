@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import inspect
+from typing import Optional, cast
 
 from .api_client import FLUSH_TIMEOUT_SECONDS, ApiClient
 from .cache import Cache, FileSystemCache, InMemoryCache, NullCache
@@ -41,7 +42,12 @@ class Zenmanage:
 
     def _create_cache(self, config: Config) -> Cache:
         if config.custom_cache is not None:
-            return config.custom_cache
+            if inspect.iscoroutinefunction(getattr(config.custom_cache, "get", None)):
+                raise ConfigurationError(
+                    "An async cache only works with AsyncZenmanage. Zenmanage needs a cache with "
+                    "synchronous methods, such as RedisCache"
+                )
+            return cast(Cache, config.custom_cache)
 
         if config.cache_backend == "filesystem":
             if not config.cache_directory:

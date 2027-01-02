@@ -202,7 +202,7 @@ await zenmanage.flags().refresh_rules()  # async client
 - Flags keep the values they had. If there are no rules yet, `single()` serves your default and `all()` returns the entries of your defaults collection, or an empty list without one. Neither raises because a load failed. Only `single()` for a flag with no default raises `EvaluationError`, as it does for any missing flag, and the message gives the reason of the failed load.
 - After a failed load, no evaluation asks the API again for 30 seconds, or for the cache TTL if that is shorter. `refresh_rules()` doesn't wait. If it fails it raises, your flags keep the rules they had, and the 30 seconds start again.
 - Each failed load logs one warning to your logger that gives the reason, and says if the old rules or your defaults are served. Each of its tries also logs `Failed to fetch rules`.
-- An app that restarts uses the rules it last saved, also if they are older than the cache TTL. The API is still asked first. This needs a cache that survives a restart, such as the `filesystem` cache.
+- An app that restarts uses the rules it last saved, also if they are older than the cache TTL. The API is still asked first. This needs a cache that survives a restart, such as the `filesystem` cache or [Redis](#redis).
 - The call that tries again waits for the result. If the API accepts connections but never answers, that takes about 30 seconds: three tries of 10 seconds.
 
 ### Time limits and forks
@@ -290,12 +290,72 @@ config = ConfigBuilder.from_environment().build()
 - `memory`: default, fastest, process-local
 - `filesystem`: durable between process restarts
 - `null`: disables caching
+- [Redis](#redis): shared by processes and servers
 
-Custom cache objects are supported with `with_cache(...)` as long as they implement `get`, `set`, `has`, `delete`, and `clear`. The async client calls them on the event loop, so they must not block for long.
+Custom cache objects are supported with `with_cache(...)` as long as they implement `get`, `set`, `has`, `delete`, and `clear`, as in the `Cache` protocol. The async client also takes a cache whose methods are `async`, as in the `AsyncCache` protocol, and awaits them. It calls synchronous ones on the event loop, so those must not block for long.
 
 The cache keeps the rules for 30 days past the TTL, for a restart while the API can't be reached. A custom cache gets that longer time as the `ttl_seconds` of `set`. It doesn't have to check how old the rules are, because the entry says when the API was asked for them, in the field `zenmanage_asked_at`. An entry without that field, such as a file you put there yourself, counts as new. With a TTL of 0, `set` gets 30 days, and a restart asks the API first and uses the saved rules only when that fails.
 
-Rules are stored under the key `zenmanage_rules_v3`. Version 2.2.0 used `zenmanage_rules_v2`, and those before it `zenmanage_rules`. The SDK doesn't read the old keys, so the first load after upgrading fetches the rules once. An app that goes back to an older version doesn't read the new key, so it never gets rules that were kept past the TTL. If a custom cache or a pre-warmed cache file names an old key, use the new one.
+Rules are stored under the key `zenmanage_python_rules_v1_<hash>` in every cache. The hash is the first 16 characters of the SHA-256 of `<endpoint>|<server key>`, in lowercase hex, with no slash at the end of the endpoint. So each environment has an entry of its own, and the server key can't be read from it. Versions 2.3.0 and older used `zenmanage_rules_v3`, `zenmanage_rules_v2` and `zenmanage_rules`. The SDK doesn't read or delete those, so the first load after upgrading asks the API. If a custom cache or a pre-warmed cache file names an old key, use the new one.
+
+### Redis
+
+With a Redis, processes on several servers share the rules: one of them asks the API, and the others read what it saved. Install the extra:
+
+```bash
+pip install "zenmanage[redis]"
+```
+
+```python
+from zenmanage import ConfigBuilder, RedisCache, Zenmanage
+
+zenmanage = Zenmanage(
+    ConfigBuilder.from_environment()
+    .with_cache(RedisCache("redis://localhost:6379/0"))
+    .build()
+)
+```
+
+The async client has a cache of its own, which never blocks the event loop:
+
+```python
+from zenmanage import AsyncRedisCache, AsyncZenmanage, ConfigBuilder
+
+cache = AsyncRedisCache("redis://localhost:6379/0")
+zenmanage = AsyncZenmanage(ConfigBuilder.from_environment().with_cache(cache).build())
+
+# On shutdown
+await zenmanage.aclose()
+await cache.aclose()
+```
+
+Instead of a URL you can pass a client your app already has: a `redis.Redis` to `RedisCache`, or a `redis.asyncio.Redis` to `AsyncRedisCache`. Your app then closes it. The SDK can't limit how long a `redis.Redis` client waits, so set that on the client, and turn off its retries, because each one waits again:
+
+```python
+import redis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
+
+client = redis.Redis.from_url(
+    "redis://localhost:6379/0",
+    socket_timeout=2,
+    socket_connect_timeout=2,
+    retry=Retry(NoBackoff(), 0),
+)
+cache = RedisCache(client)
+```
+
+Both caches take these options:
+
+| Option | What it does |
+| --- | --- |
+| `prefix` | Text in front of the key. None by default. |
+| `timeout_seconds` | How long a call to Redis can take. 2 seconds by default. `RedisCache` takes it only with a URL, and applies it to connecting and to each answer. |
+
+- If Redis is down or doesn't answer in time, flags still work: the SDK logs a warning and asks the API. After a call that took too long, that load doesn't use the cache again.
+- Several environments can share one Redis, because each has its own entry.
+- `clear()` deletes only the entries that cache object has read or written. It never empties your Redis.
+- A process keeps its rules in memory until its TTL is over, so a refresh in one process reaches the others when their TTL ends, not at once. For changes to arrive sooner, set a shorter TTL: most loads then only read Redis.
 
 ## Hashed identifiers
 

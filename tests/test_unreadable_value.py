@@ -11,6 +11,7 @@ import logging
 from typing import Any, Optional
 
 import pytest
+from rule_loading import CACHE_KEY
 
 from zenmanage import Context
 from zenmanage.async_flag_manager import AsyncFlagManager
@@ -83,6 +84,8 @@ GOOD = _flag("good", target=_target({"string": "live"}))
 
 
 class RecordingApiClient:
+    rules_cache_key = CACHE_KEY
+
     def __init__(self, flags: list) -> None:
         self.flags = flags
         self.usage: list[tuple] = []

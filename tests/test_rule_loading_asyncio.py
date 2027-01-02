@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 import pytest
 from rule_loading import (
+    CACHE_KEY,
     GIVE_UP_SECONDS,
     HOUR,
     ApiServer,
@@ -36,7 +37,7 @@ from zenmanage import (
     FetchRulesError,
     InMemoryCache,
 )
-from zenmanage.rule_store import CACHE_KEY, AsyncRuleStore, RuleState
+from zenmanage.rule_store import AsyncRuleStore, RuleState
 
 pytestmark = pytest.mark.usefixtures("clock", "no_messages")
 

@@ -23,11 +23,16 @@ from zenmanage.async_api_client import AsyncApiClient
 from zenmanage.async_flag_manager import AsyncFlagManager
 from zenmanage.flag_manager import FlagManager
 from zenmanage.rule_engine import RuleEngine
+from zenmanage.rules_cache_key import rules_cache_key
 
 HOUR = 3600
 DAY = 24 * HOUR
 # Only a test that fails gets here.
 GIVE_UP_SECONDS = 10
+
+# The key of the managers that the tests make.
+TOKEN = "srv_test"
+CACHE_KEY = rules_cache_key("https://api.zenmanage.com", TOKEN)
 
 ALICE = Context.single("user", "alice")
 BOB = Context.single("user", "bob")
@@ -264,9 +269,14 @@ class SyncCalls:
         self._threads: list[threading.Thread] = []
 
     def manager(
-        self, api: FakeApi, ttl: int = HOUR, cache: Any = None, logger: Any = None
+        self,
+        api: FakeApi,
+        ttl: int = HOUR,
+        cache: Any = None,
+        logger: Any = None,
+        token: str = TOKEN,
     ) -> FlagManager:
-        client = ApiClient("srv_test", session=api, enable_usage_reporting=False, logger=logger)  # type: ignore[arg-type]
+        client = ApiClient(token, session=api, enable_usage_reporting=False, logger=logger)  # type: ignore[arg-type]
         cache = InMemoryCache() if cache is None else cache
         return FlagManager(client, cache, RuleEngine(), ttl, logger)
 
@@ -348,10 +358,15 @@ class AsyncCalls:
         self.loop = asyncio.new_event_loop()
 
     def manager(
-        self, api: FakeApi, ttl: int = HOUR, cache: Any = None, logger: Any = None
+        self,
+        api: FakeApi,
+        ttl: int = HOUR,
+        cache: Any = None,
+        logger: Any = None,
+        token: str = TOKEN,
     ) -> AsyncFlagManager:
         client = AsyncApiClient(
-            "srv_test",
+            token,
             client=api.client,  # type: ignore[arg-type]
             enable_usage_reporting=False,
             logger=logger,
@@ -397,6 +412,48 @@ class AsyncCalls:
         if tasks:
             self.loop.run_until_complete(asyncio.wait(tasks))
         self.loop.close()
+
+
+class AwaitedCache:
+    """An async cache, which has another cache behind it and lets other tasks run first."""
+
+    def __init__(self, cache: Any) -> None:
+        self.cache = cache
+
+    async def get(self, key: str) -> Optional[str]:
+        await asyncio.sleep(0)
+        return self.cache.get(key)
+
+    async def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        await asyncio.sleep(0)
+        self.cache.set(key, value, ttl_seconds)
+
+    async def has(self, key: str) -> bool:
+        await asyncio.sleep(0)
+        return self.cache.has(key)
+
+    async def delete(self, key: str) -> None:
+        await asyncio.sleep(0)
+        self.cache.delete(key)
+
+    async def clear(self) -> None:
+        await asyncio.sleep(0)
+        self.cache.clear()
+
+
+class AsyncCacheCalls(AsyncCalls):
+    """Calls an ``AsyncFlagManager`` that has to await its cache."""
+
+    def manager(
+        self,
+        api: FakeApi,
+        ttl: int = HOUR,
+        cache: Any = None,
+        logger: Any = None,
+        token: str = TOKEN,
+    ) -> AsyncFlagManager:
+        awaited = AwaitedCache(InMemoryCache() if cache is None else cache)
+        return super().manager(api, ttl, awaited, logger, token)
 
 
 async def _color(manager: AsyncFlagManager) -> str:

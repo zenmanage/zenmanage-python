@@ -4,6 +4,7 @@ import json
 from typing import Optional
 
 import pytest
+from rule_loading import CACHE_KEY
 
 from zenmanage import Attribute, Context, DefaultsCollection
 from zenmanage.api_client import ApiClient
@@ -13,6 +14,8 @@ from zenmanage.rule_engine import RuleEngine
 
 
 class StubApiClient:
+    rules_cache_key = CACHE_KEY
+
     def __init__(self, flags: list[dict]) -> None:
         self.flags = flags
         self.reported: list[tuple[str, object, object]] = []
@@ -372,6 +375,8 @@ def test_default_value_type_inference_dict_and_list() -> None:
 
 
 class FailingApiClient:
+    rules_cache_key = CACHE_KEY
+
     """Stub API client simulating an invalid/unreachable environment key: every
     rules fetch raises, as the real ApiClient does after exhausting retries."""
 

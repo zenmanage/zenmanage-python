@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
-from .cache import Cache
+from .cache import AsyncCache, Cache
 from .errors import ConfigurationError
 
 SERVER_KEY_PREFIX = "srv_"
@@ -24,7 +24,7 @@ class Config:
     enable_usage_reporting: bool = True
     api_endpoint: str = "https://api.zenmanage.com"
     logger: Any = logging.getLogger("zenmanage")
-    custom_cache: Optional[Cache] = None
+    custom_cache: Optional[Union[Cache, AsyncCache]] = None
 
 
 class ConfigBuilder:
@@ -90,7 +90,8 @@ class ConfigBuilder:
         self._config = Config(**{**self._config.__dict__, "api_endpoint": endpoint})
         return self
 
-    def with_cache(self, cache: Cache) -> "ConfigBuilder":
+    def with_cache(self, cache: Union[Cache, AsyncCache]) -> "ConfigBuilder":
+        """Keep the rules in ``cache``. Only the async client takes an ``AsyncCache``."""
         self._config = Config(**{**self._config.__dict__, "custom_cache": cache})
         return self
 

@@ -10,6 +10,7 @@ from typing import Callable, Optional
 
 import pytest
 from rule_loading import (
+    CACHE_KEY,
     DAY,
     HOUR,
     Calls,
@@ -26,7 +27,6 @@ from rule_loading import (
 
 from zenmanage import Cache, FileSystemCache, InMemoryCache
 
-CACHE_KEY = "zenmanage_rules_v3"
 TIME_FIELD = "zenmanage_asked_at"
 
 pytestmark = pytest.mark.usefixtures("clock")
@@ -307,7 +307,7 @@ def test_the_key_of_older_releases_is_neither_read_nor_written(calls: Calls, clo
     """2.2.0 would use an entry that was kept past its TTL without ever loading the rules again."""
     api, cache = FakeApi(), RecordingCache()
     old = json.dumps(color_file("old"))
-    for key in ("zenmanage_rules", "zenmanage_rules_v2"):
+    for key in ("zenmanage_rules", "zenmanage_rules_v2", "zenmanage_rules_v3"):
         InMemoryCache.set(cache, key, old, 1000 * DAY)
     manager = calls.manager(api, cache=cache)
 
@@ -318,7 +318,7 @@ def test_the_key_of_older_releases_is_neither_read_nor_written(calls: Calls, clo
     assert_colors(calls, managers_of(manager), "2")
 
     assert cache.keys == {CACHE_KEY}
-    for key in ("zenmanage_rules", "zenmanage_rules_v2"):
+    for key in ("zenmanage_rules", "zenmanage_rules_v2", "zenmanage_rules_v3"):
         assert InMemoryCache.get(cache, key) == old
 
 

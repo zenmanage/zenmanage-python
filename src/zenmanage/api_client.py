@@ -15,6 +15,7 @@ import requests
 from ._version import SDK_VERSION
 from .context import Context
 from .errors import FetchRulesError, InvalidRulesError
+from .rules_cache_key import rules_cache_key
 from .types import FlagValue, Logger, RulesResponse
 from .usage_queue import usage_queue
 
@@ -62,6 +63,7 @@ class ApiClient:
         session: Optional[requests.Session] = None,
     ) -> None:
         self.base_url = api_endpoint.rstrip("/")
+        self.rules_cache_key = rules_cache_key(api_endpoint, environment_token)
         self.enable_usage_reporting = enable_usage_reporting
         self.logger = logger
         self.session = session or requests.Session()

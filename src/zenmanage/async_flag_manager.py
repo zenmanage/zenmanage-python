@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
+from typing import Optional, Union
 
 from .async_api_client import FLUSH_TIMEOUT_SECONDS, AsyncApiClient
-from .cache import Cache
+from .cache import AsyncCache, Cache
 from .context import Context
 from .flag import Flag
 from .flag_manager_base import BaseFlagManager
@@ -19,7 +19,7 @@ class AsyncFlagManager(BaseFlagManager):
     def __init__(
         self,
         api_client: AsyncApiClient,
-        cache: Cache,
+        cache: Union[Cache, AsyncCache],
         rule_engine: RuleEngine,
         cache_ttl: int,
         logger: Optional[Logger] = None,

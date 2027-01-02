@@ -12,6 +12,7 @@ import zlib
 from typing import Any, Optional
 
 import pytest
+from rule_loading import CACHE_KEY
 
 from zenmanage import Attribute, Context
 from zenmanage.async_flag_manager import AsyncFlagManager
@@ -19,7 +20,6 @@ from zenmanage.cache import InMemoryCache
 from zenmanage.flag_manager import FlagManager
 from zenmanage.identifier_hash import IdentifierHash
 from zenmanage.rule_engine import RuleEngine
-from zenmanage.rule_store import CACHE_KEY
 
 SALT = "0123456789abcdef0123456789abcdef"
 MARKER = {"algorithm": "sha256", "salt": SALT}
@@ -87,6 +87,8 @@ def _segment_flag(
 
 
 class StubApiClient:
+    rules_cache_key = CACHE_KEY
+
     def __init__(self, payload: dict) -> None:
         self.payload = payload
         self.fetches = 0

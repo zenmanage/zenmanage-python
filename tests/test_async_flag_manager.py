@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import pytest
+from rule_loading import CACHE_KEY
 
 from zenmanage.async_api_client import AsyncApiClient
 from zenmanage.async_flag_manager import AsyncFlagManager
@@ -14,6 +15,8 @@ from zenmanage.rule_engine import RuleEngine
 
 
 class StubAsyncApiClient:
+    rules_cache_key = CACHE_KEY
+
     def __init__(self, flags: list[dict]) -> None:
         self.flags = flags
         self.reported: list[tuple[str, object, object]] = []
@@ -421,6 +424,8 @@ async def test_async_rollout_outside_bucket_returns_fallback() -> None:
 
 
 class FailingAsyncApiClient:
+    rules_cache_key = CACHE_KEY
+
     """Stub async API client simulating an invalid/unreachable environment key: every
     rules fetch raises, as the real AsyncApiClient does after exhausting retries."""
 
