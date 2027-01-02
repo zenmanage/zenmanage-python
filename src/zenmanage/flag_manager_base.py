@@ -140,10 +140,11 @@ class BaseFlagManager:
         The report is the one ``single()`` sends, with the context and defaults of now. They are
         copies because a flag can be the stored one, which every call to ``all()`` returns.
         """
-        context = self._usage_context()
+        # The app can change these objects before a flag is read.
+        context = copy.deepcopy(self._usage_context())
 
         def reporting(flag: Flag) -> Flag:
-            default = self._resolve_effective_default(flag.key, None)
+            default = copy.deepcopy(self._resolve_effective_default(flag.key, None))
 
             def send() -> None:
                 try:

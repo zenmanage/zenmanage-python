@@ -17,6 +17,7 @@ import pytest
 from zenmanage import (
     AsyncZenmanage,
     ConfigBuilder,
+    Attribute,
     Context,
     DefaultsCollection,
     Flag,
@@ -146,23 +147,27 @@ def test_copies_share_the_report_and_a_pickled_flag_sends_none(sent: list[dict[s
 
 
 def test_the_report_is_the_one_single_sends(sent: list[dict[str, Any]]) -> None:
-    defaults = DefaultsCollection.from_dict({"text": "fallback"})
+    fallback = {"limit": 1}
+    defaults = DefaultsCollection.from_dict({"text": fallback})
+    context = Context("user", identifier="u-1")
     manager = (
         Zenmanage(_builder().build())
         .flags()
-        .with_context(Context("user", identifier="u-1"))
+        .with_context(context)
         .with_defaults(defaults)
     )
     flag = _text(manager.all())
     manager.single("text").as_string()
     defaults.set("text", "changed later")
+    fallback["limit"] = 2
+    context.add_attribute(Attribute.from_strings("plan", ["pro"]))
 
     flag.as_string()
 
     assert manager.flush_usage()
     assert len(sent) == 2
     assert sent[0] == sent[1]
-    assert json.loads(sent[1]["headers"]["X-ZEN-DEFAULT-VALUE"]) == {"text": "fallback"}
+    assert json.loads(sent[1]["headers"]["X-ZEN-DEFAULT-VALUE"]) == {"text": {"limit": 1}}
 
 
 def test_flags_from_the_defaults_report(sent: list[dict[str, Any]]) -> None:
@@ -222,7 +227,23 @@ async def test_an_async_flag_read_on_another_thread_reports(sent: list[dict[str,
     flag = _text(await client.flags().all())
 
     assert await asyncio.to_thread(flag.as_string) == "hello"
-    await asyncio.sleep(0)
+
+    assert await client.flags().flush_usage()
+    assert _paths(sent) == ["text/usage"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_an_async_flag_read_on_another_loop_reports_on_its_own(
+    sent: list[dict[str, Any]],
+) -> None:
+    client = AsyncZenmanage(_builder().build())
+    flag = _text(await client.flags().all())
+
+    async def read() -> str:
+        return flag.as_string()
+
+    assert await asyncio.to_thread(asyncio.run, read()) == "hello"
 
     assert await client.flags().flush_usage()
     assert _paths(sent) == ["text/usage"]
