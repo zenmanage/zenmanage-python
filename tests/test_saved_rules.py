@@ -228,9 +228,10 @@ def test_a_slow_load_replaces_older_rules_that_another_process_saved(
     assert _saved_color(cache) == "1"
 
 
-@pytest.mark.parametrize("refreshes", [1, 2])
+@pytest.mark.parametrize("restarts", [False, True])
+@pytest.mark.parametrize("hours_back", [[2], [2, 0], [2, -3, 2]])
 def test_replaced_rules_do_not_come_back_when_the_clock_was_set_back(
-    calls: Calls, clock: Clock, refreshes: int
+    calls: Calls, clock: Clock, hours_back: list[int], restarts: bool
 ) -> None:
     """The cache still has them, with a later time, because it can't be written (ZEN-2792)."""
     api, cache = FakeApi(), ReadOnly()
@@ -240,8 +241,10 @@ def test_replaced_rules_do_not_come_back_when_the_clock_was_set_back(
     manager = calls.manager(api, cache=cache)
     assert_colors(calls, managers_of(manager), "old")
 
-    clock.set_back(2 * HOUR)
-    for _ in range(refreshes):
+    if restarts:
+        manager = calls.manager(api, cache=cache)
+    for hours in hours_back:
+        clock.set_back(hours * HOUR)
         clock.advance(5)
         calls.refresh(manager)
         assert_colors(calls, managers_of(manager), str(api.asked))
