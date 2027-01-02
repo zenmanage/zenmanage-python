@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from typing import Optional, TypeVar
+from typing import Callable, Optional, TypeVar
 
 from .context import Context
 from .defaults_collection import DefaultsCollection
@@ -129,6 +129,35 @@ class BaseFlagManager:
             ]
         served = (self._serve_flag(flag) for flag in self._known_type_flags(state.rules.flags))
         return [flag for flag in served if flag is not None]
+
+    def _reporting_when_read(
+        self,
+        flags: list[Flag],
+        report: Callable[[str, Optional[Context], Optional[FlagValue]], None],
+    ) -> list[Flag]:
+        """Copies of the flags that each ``report`` the first time their value is read.
+
+        The report is the one ``single()`` sends, with the context and defaults of now. They are
+        copies because a flag can be the stored one, which every call to ``all()`` returns.
+        """
+        context = self._usage_context()
+
+        def reporting(flag: Flag) -> Flag:
+            default = self._resolve_effective_default(flag.key, None)
+
+            def send() -> None:
+                try:
+                    report(flag.key, context, default)
+                except Exception as error:
+                    # A read must not fail because of its report.
+                    if self._logger is not None:
+                        self._logger.debug(
+                            "Failed to report usage of flag %r: %s", flag.key, error
+                        )
+
+            return flag.reporting_when_read(send)
+
+        return [reporting(flag) for flag in flags]
 
     def _served_flag(self, state: RuleState, key: str) -> Optional[Flag]:
         """The flag with this key as this context is served it, or ``None`` when it is missing."""

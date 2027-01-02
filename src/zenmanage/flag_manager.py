@@ -33,8 +33,12 @@ class FlagManager(BaseFlagManager):
 
         When the rules can't be loaded and there are none from before, these are the defaults of
         ``with_defaults()``, or an empty list without any.
+
+        The call itself reports no usage. Each flag reports it the first time its value is read.
         """
-        return self._served_flags(self._rules.current())
+        return self._reporting_when_read(
+            self._served_flags(self._rules.current()), self.report_usage
+        )
 
     def single(self, key: str, default_value: Optional[FlagValue] = None) -> Flag:
         """Evaluate one flag.

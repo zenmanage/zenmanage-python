@@ -140,6 +140,32 @@ class AsyncApiClient:
         default_value: Optional[FlagValue] = None,
     ) -> None:
         """Start a usage report. It is sent in the background and never raises."""
+        self.start_usage_report(key, context, default_value, asyncio.get_running_loop())
+
+    def start_usage_report(
+        self,
+        key: str,
+        context: Optional[Context],
+        default_value: Optional[FlagValue],
+        fallback_loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """Start a usage report from code that can't await, such as the read of a flag's value.
+
+        It is sent on the event loop that is running. A read on a thread without one, as in
+        ``asyncio.to_thread()``, uses ``fallback_loop``. When that has ended too, the report is
+        dropped.
+        """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            if fallback_loop.is_running():
+                fallback_loop.call_soon_threadsafe(
+                    self.start_usage_report, key, context, default_value, fallback_loop
+                )
+            else:
+                self._debug("Usage report dropped", extra={"key": key})
+            return
+
         if not self.enable_usage_reporting:
             self._debug("Usage reporting disabled")
             return

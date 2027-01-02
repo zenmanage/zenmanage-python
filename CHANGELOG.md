@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Changed `all()`: **a flag it returns now reports usage the first time its value is read.** Before, flags read through `all()` were never reported, so an app that loads every flag at start looked as if it used none. The report is the one `single()` sends, with the context and defaults the manager had when you called `all()`. It is sent once per returned flag, in the background, and only if usage reporting is on. Calling `all()`, reading a flag's key, name or type, `to_dict()`, `==` and `repr()` report nothing. Code that reads the value of every flag now marks every flag as used. (ZEN-1076)
+
 ## 2.3.0 - 2026-12-28
 
 - Changed when the rules are loaded: they are loaded again after the cache TTL, which is an hour unless you set it. Before, a manager that had loaded its rules kept them until you called `refresh_rules()` or restarted the app. The first call after the TTL waits for the new rules, and other calls use the old ones in the meantime. Rules read from the cache are used for the rest of their TTL. With a TTL of 0 the rules still never expire. (ZEN-1762)

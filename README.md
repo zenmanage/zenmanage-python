@@ -180,6 +180,8 @@ for flag in zenmanage.flags().all():
     print(flag.key, flag.get_value())
 ```
 
+Calling `all()` doesn't report usage. Each flag it returns reports usage the first time you read its value, with `is_enabled()`, `get_value()` or one of the `as_` methods, so only the flags your app reads count as used. Reading the same flag again sends nothing more. The key, name, type and `to_dict()` never report. The loop above reads every value, so it marks every flag as used.
+
 ## Loading the rules
 
 The first evaluation loads the rules, and the first one after the cache TTL loads them again. The TTL is an hour unless you set it with `with_cache_ttl()`. Rules that come from the cache are used for the rest of their TTL. With a TTL of 0 the rules never expire, and only `refresh_rules()` replaces them.
@@ -217,7 +219,7 @@ You can make the client outside of an event loop, and use it from one `asyncio.r
 
 ## Usage reporting
 
-Each `single()` call reports the flag key, your context and your default, so Zenmanage can show which flags are in use. Reports are sent in the background, with a 5-second timeout, and never delay or fail an evaluation.
+Each `single()` call, and the first read of a flag from `all()`, reports the flag key, your context and your default, so Zenmanage can show which flags are in use. Reports are sent in the background, with a 5-second timeout, and never delay or fail an evaluation.
 
 The sync client sends them on background threads, and a program that exits normally waits up to 5 seconds for the ones still unsent. The async client sends them as tasks on your event loop, so close it before the loop ends, or the last reports are lost:
 
