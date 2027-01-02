@@ -137,6 +137,7 @@ def _advance(
 
     Returns what to await, and what the steps return when they have ended.
     """
+    result: Optional[R] = None
     try:
         while True:
             call = steps.send(answer) if error is None else steps.throw(error)
@@ -285,7 +286,8 @@ class BaseRuleStore(Generic[T]):
         if saved is not None and self._is_newer(saved):
             left = max(0.0, self._time_left(saved)) if self._cache_ttl > 0 else self._lifetime
             self._end(load, RuleState(saved, time.monotonic() + left, number=load.number))
-        else:
+        elif self.state.rules is rules:
+            # Otherwise another event loop got newer rules while this one waited for the cache.
             self._replaced_entry_time = self._entry_time
             yield from self._save(load, response, asked_at)
 

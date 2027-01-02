@@ -350,7 +350,7 @@ Both caches take these options:
 | Option | What it does |
 | --- | --- |
 | `prefix` | Text in front of the key. None by default. |
-| `timeout_seconds` | How long a call to Redis can take. 2 seconds by default. `RedisCache` takes it only with a URL, and applies it to connecting and to each answer. |
+| `timeout_seconds` | How long a call to Redis can take. 2 seconds by default. `RedisCache` takes it only with a URL, and applies it to connecting and to each answer. A `socket_timeout` or `socket_connect_timeout` in the URL wins over it. |
 
 - If Redis is down or doesn't answer in time, flags still work: the SDK logs a warning and asks the API. After a call that took too long, that load doesn't use the cache again.
 - Several environments can share one Redis, because each has its own entry.

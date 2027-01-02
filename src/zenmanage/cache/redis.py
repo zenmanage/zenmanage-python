@@ -43,7 +43,8 @@ class RedisCache(_RedisCache):
     """A cache in Redis for the sync client.
 
     ``redis`` is a URL or a ``redis.Redis`` client of the app. A call to a URL gives up after
-    ``timeout_seconds``, which is 2 by default. A client keeps the time limits it was made with.
+    ``timeout_seconds``, which is 2 by default, unless the URL has a ``socket_timeout`` of its own.
+    A client keeps the time limits it was made with.
 
     Errors are raised. The SDK catches them, logs a warning and asks the API.
     """

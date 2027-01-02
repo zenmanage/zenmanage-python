@@ -7,11 +7,11 @@ touch entries of their own. In CI they fail without it.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import inspect
+import multiprocessing
 import os
-import pickle
 import socket
-import subprocess
 import sys
 import time
 import uuid
@@ -314,13 +314,39 @@ def test_the_wrong_kind_of_client() -> None:
         RedisCache(sync_client, timeout_seconds=1)
 
 
+def _copy_in_another_process(cache: Any) -> None:
+    if isinstance(cache, RedisCache):
+        cache.set("copy", cache.get("a") or "", 60)
+        return
+
+    async def copy() -> None:
+        await cache.set("copy", await cache.get("a"), 60)
+
+    asyncio.run(copy())
+
+
 def test_a_cache_goes_to_another_process(calls: Calls, store: Store) -> None:
-    """``multiprocessing`` pickles a client to send it there."""
+    """Its connections stay here, and the other process opens its own."""
     cache = store.open()
     finish(calls, cache.set("a", "1", 60))
-    sent = pickle.loads(pickle.dumps(cache))
-    assert finish(calls, sent.get("a")) == "1"
-    close(calls, sent)
+    process = multiprocessing.get_context("spawn").Process(
+        target=_copy_in_another_process, args=(cache,)
+    )
+    process.start()
+    process.join(60)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    assert process.exitcode == 0
+    assert finish(calls, cache.get("copy")) == "1"
+
+
+def test_a_time_limit_in_the_url_wins(silent_url: str) -> None:
+    cache = RedisCache(silent_url + "?socket_timeout=0.1", timeout_seconds=5)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        cache.get("a")
+    assert time.monotonic() - started < 1
 
 
 # --- The clients ---
@@ -373,23 +399,19 @@ def test_one_async_client_on_one_event_loop_after_another(redis_url: str) -> Non
     assert cache._clients == {}
 
 
-def test_the_sdk_works_without_the_redis_package() -> None:
-    code = """
-import sys
-sys.modules["redis"] = None  # What an import of a package that isn't there comes to.
-import zenmanage
-config = zenmanage.ConfigBuilder.create().with_environment_token("srv_test").build()
-zenmanage.Zenmanage(config)
-for cache in (zenmanage.RedisCache, zenmanage.AsyncRedisCache):
-    try:
-        cache("redis://localhost")
-    except zenmanage.ConfigurationError as error:
-        print(error)
-"""
-    done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
-    )
-    assert done.stdout.splitlines() == [
-        f'{name} needs the redis package. Install it with: pip install "zenmanage[redis]"'
-        for name in ("RedisCache", "AsyncRedisCache")
-    ]
+def test_the_sdk_works_without_the_redis_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in list(sys.modules):
+        if name.split(".")[0] in ("redis", "zenmanage"):
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "redis", None)  # As if it isn't installed.
+
+    sdk = importlib.import_module("zenmanage")
+    assert sdk.RedisCache is not RedisCache
+    sdk.Zenmanage(sdk.ConfigBuilder.create().with_environment_token("srv_test").build())
+    for cache in (sdk.RedisCache, sdk.AsyncRedisCache):
+        with pytest.raises(sdk.ConfigurationError) as raised:
+            cache("redis://localhost")
+        assert str(raised.value) == (
+            f"{cache.__name__} needs the redis package. "
+            'Install it with: pip install "zenmanage[redis]"'
+        )
