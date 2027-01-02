@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from typing import Any, Mapping, Optional, Union
+from threading import Lock
+from typing import Any, Callable, ClassVar, Mapping, Optional, Union
 
 from .identifier_hash import IdentifierHash
 from .types import FlagData, FlagType, FlagValue, RolloutData, RuleData, TargetData, ValueWrapper
@@ -79,8 +81,39 @@ def _require_readable(target: Any, rules: Any) -> None:
         _require_rule(rule)
 
 
+class UnreportedUsage:
+    """The usage report a flag from ``all()`` sends when its value is first read."""
+
+    def __init__(self, report: Callable[[], None]) -> None:
+        self._report = report
+        self._sent = Lock()
+
+    def send_once(self) -> None:
+        # Never released, so only the first read gets it, whichever thread that is on.
+        if self._sent.acquire(blocking=False):
+            self._report()
+
+    def __deepcopy__(self, memo: object) -> "UnreportedUsage":
+        # Copies of a flag share its report.
+        return self
+
+    def __reduce__(self) -> tuple[Callable[[], None], tuple[()]]:
+        # A pickled flag may be read in another process, which can't send this client's reports.
+        return _no_usage, ()
+
+
+def _no_usage() -> None:
+    """What a pickled ``UnreportedUsage`` loads as."""
+
+
 @dataclass(frozen=True)
 class Flag:
+    """An evaluated flag.
+
+    A flag from ``all()`` reports its usage the first time ``is_enabled()``, ``get_value()`` or
+    one of the ``as_`` methods is called on it. Nothing else on it reports.
+    """
+
     version: str
     type: FlagType
     key: str
@@ -96,6 +129,19 @@ class Flag:
     identifier_hash: Optional[IdentifierHash] = dataclass_field(
         default=None, repr=False, compare=False
     )
+    # Set on a flag from ``all()``, by ``reporting_when_read()``. It isn't a field, so ``==``,
+    # ``repr()``, ``dataclasses.asdict()`` and ``to_dict()`` don't see it.
+    _unreported_usage: ClassVar[Optional[UnreportedUsage]] = None
+
+    def reporting_when_read(self, report: Callable[[], None]) -> "Flag":
+        """A copy of this flag that calls ``report`` when its value is first read."""
+        flag = copy.copy(self)
+        object.__setattr__(flag, "_unreported_usage", UnreportedUsage(report))
+        return flag
+
+    def _mark_read(self) -> None:
+        if self._unreported_usage is not None:
+            self._unreported_usage.send_once()
 
     def _wrapper(self) -> ValueWrapper:
         return self.target["value"]["value"] if self.target is not None else {}
@@ -120,11 +166,13 @@ class Flag:
         return isinstance(value.get("json"), (dict, list))
 
     def is_enabled(self) -> bool:
+        self._mark_read()
         if self.type != "boolean":
             return False
         return self.as_bool()
 
     def as_bool(self) -> bool:
+        self._mark_read()
         value = self._wrapper()
         if "boolean" in value:
             return bool(value["boolean"])
@@ -137,6 +185,7 @@ class Flag:
         return bool(next(iter(value.values()), False))
 
     def as_string(self) -> str:
+        self._mark_read()
         # Only recognizes its own wrapper. A boolean, number, or json flag returns
         # "" instead of a lossy conversion, per the cross-SDK coercion contract.
         value = self._wrapper()
@@ -154,6 +203,7 @@ class Flag:
         return ""
 
     def as_number(self) -> float:
+        self._mark_read()
         # Only recognizes its own wrapper. A boolean, string, or json flag returns
         # 0 instead of a lossy conversion, per the cross-SDK coercion contract.
         value = self._wrapper()
@@ -174,6 +224,7 @@ class Flag:
         return 0.0
 
     def as_json(self) -> Union[dict, list]:
+        self._mark_read()
         # Only recognizes its own wrapper — no lossy cross-type coercion, per the PHP SDK.
         value = self._wrapper()
         json_value = value.get("json")
@@ -182,6 +233,7 @@ class Flag:
         return {}
 
     def get_value(self) -> FlagValue:
+        self._mark_read()
         value = self._wrapper()
         if "boolean" in value:
             return value["boolean"]

@@ -140,6 +140,34 @@ class AsyncApiClient:
         default_value: Optional[FlagValue] = None,
     ) -> None:
         """Start a usage report. It is sent in the background and never raises."""
+        self.start_usage_report(key, context, default_value, asyncio.get_running_loop())
+
+    def start_usage_report(
+        self,
+        key: str,
+        context: Optional[Context],
+        default_value: Optional[FlagValue],
+        home_loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """Start a usage report from code that can't await, such as the read of a flag's value.
+
+        It is sent on ``home_loop``, also when the read is on a thread of its own or on another
+        event loop, so ``flush_usage()`` there waits for it. When that loop has ended, the report
+        goes out on the loop of the read, and without one it is dropped.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not home_loop and home_loop.is_running():
+            home_loop.call_soon_threadsafe(
+                self.start_usage_report, key, context, default_value, home_loop
+            )
+            return
+        if loop is None:
+            self._debug("Usage report dropped", extra={"key": key})
+            return
+
         if not self.enable_usage_reporting:
             self._debug("Usage reporting disabled")
             return
@@ -159,7 +187,6 @@ class AsyncApiClient:
 
         url = f"{self.base_url}/v1/flags/{quote(key, safe='')}/usage"
 
-        loop = asyncio.get_running_loop()
         if loop is not self._usage_loop or self._usage_slots is None:
             self._usage_loop = loop
             self._usage_slots = asyncio.Semaphore(MAX_CONCURRENT_USAGE_REPORTS)
@@ -177,6 +204,8 @@ class AsyncApiClient:
 
     async def flush_usage(self, timeout: Optional[float] = FLUSH_TIMEOUT_SECONDS) -> bool:
         """Wait for the reports started so far. False means ``timeout`` seconds passed first."""
+        # Reports that other threads handed to this loop become tasks first.
+        await asyncio.sleep(0)
         if asyncio.get_running_loop() is not self._usage_loop or not self._usage_tasks:
             return True
         _, unfinished = await asyncio.wait(set(self._usage_tasks), timeout=timeout)

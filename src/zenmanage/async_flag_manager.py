@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 
 from .async_api_client import FLUSH_TIMEOUT_SECONDS, AsyncApiClient
@@ -33,8 +34,18 @@ class AsyncFlagManager(BaseFlagManager):
 
         When the rules can't be loaded and there are none from before, these are the defaults of
         ``with_defaults()``, or an empty list without any.
+
+        The call itself reports no usage. Each flag reports it the first time its value is read.
         """
-        return self._served_flags(await self._rules.current())
+        flags = self._served_flags(await self._rules.current())
+        loop = asyncio.get_running_loop()
+
+        def report(
+            key: str, context: Optional[Context], default_value: Optional[FlagValue]
+        ) -> None:
+            self._api_client.start_usage_report(key, context, default_value, loop)
+
+        return self._reporting_when_read(flags, report)
 
     async def single(self, key: str, default_value: Optional[FlagValue] = None) -> Flag:
         """Evaluate one flag.
