@@ -39,9 +39,10 @@ class Clock:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._passed = 0.0
+        self._set_back = 0.0
 
     def time(self) -> float:
-        return 1_800_000_000.0 + self._passed
+        return 1_800_000_000.0 + self._passed - self._set_back
 
     def monotonic(self) -> float:
         return 1_000.0 + self._passed
@@ -52,6 +53,10 @@ class Clock:
     def advance(self, seconds: float) -> None:
         with self._lock:
             self._passed += seconds
+
+    def set_back(self, seconds: float) -> None:
+        """What someone does to the clock on the wall. The monotonic one doesn't change."""
+        self._set_back += seconds
 
 
 def use_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:

@@ -49,6 +49,10 @@ FAILED_LOAD_WAIT_SECONDS = 30
 # It says nothing about when they are loaded again: that goes by the time in the entry.
 KEEP_EXPIRED_SECONDS = 30 * 24 * 3600
 
+# How far the clocks of two processes that share a cache can be apart. A time further ahead means
+# that a clock was set back, and the rules could seem new for years.
+CLOCK_TOLERANCE_SECONDS = 30
+
 # How many loads that were cut off an async caller sits through before it goes on without one.
 MAX_CUT_OFF_LOADS = 3
 
@@ -104,6 +108,8 @@ class Load:
     number: int = 0
     # The rules in the cache, however old, once they have been read.
     cache_was_read: bool = False
+    # The cache raised, so the load goes on without it.
+    cache_failed: bool = False
     saved: Optional[Rules] = None
 
     def raise_error(self) -> None:
@@ -165,6 +171,9 @@ class BaseRuleStore(Generic[T]):
         # The last known turn of each process, by its id. In a forked child, a load of the parent
         # never ends, because the thread that runs it stayed behind.
         self._turns: dict[int, T] = {}
+        # The times of rules that were replaced with ones that seem older, because the clock was set
+        # back. The cache can still have them, when saving what replaced them failed.
+        self._replaced_times: tuple[float, ...] = ()
         self._warned_unreadable_flags: set[str] = set()
         self._warned_identifier_hash = False
 
@@ -210,7 +219,7 @@ class BaseRuleStore(Generic[T]):
         if load.refresh or state.ask_api:
             return False
         saved = self._saved_rules(load)
-        if saved is None or not saved.newer_than(state.rules):
+        if saved is None or not self._is_newer(saved):
             return False
         left = self._time_left(saved)
         if left <= 0:
@@ -220,8 +229,21 @@ class BaseRuleStore(Generic[T]):
 
     def _use_response(self, load: Load, response: RulesResponse, asked_at: float) -> None:
         rules = self._read_rules(response, asked_at)
+        old = self.state.rules
         self._end(load, RuleState(rules, time.monotonic() + self._lifetime, number=load.number))
-        if self.state.rules is rules:
+        if self.state.rules is not rules:
+            return
+        times = (*self._replaced_times, (old and old.asked_at) or 0.0)
+        self._replaced_times = tuple(replaced for replaced in times if replaced > asked_at)
+
+        # Another process can have asked later than this one, and saved its rules while this load
+        # waited for its answer. Those stay in the cache, and are used here too.
+        load.cache_was_read = load.cache_failed
+        saved = self._saved_rules(load)
+        if saved is not None and self._is_newer(saved):
+            left = max(0.0, self._time_left(saved)) if self._cache_ttl > 0 else self._lifetime
+            self._end(load, RuleState(saved, time.monotonic() + left, number=load.number))
+        else:
             self._save(response, asked_at)
 
     def _use_old_rules(self, load: Load, error: Exception) -> None:
@@ -235,7 +257,7 @@ class BaseRuleStore(Generic[T]):
         rules = state.rules
         if rules is None or not (load.refresh or state.ask_api):
             saved = self._saved_rules(load)
-            if saved is not None and saved.newer_than(rules):
+            if saved is not None and self._is_newer(saved):
                 rules = saved
 
         load.error, load.traceback = error, error.__traceback__
@@ -258,6 +280,10 @@ class BaseRuleStore(Generic[T]):
         else:
             message = "Failed to load rules, keeping the old rules: %s"
         self._warn(message, _reason(error))
+
+    def _is_newer(self, saved: Rules) -> bool:
+        """Whether saved rules are newer than those in memory, and weren't replaced here."""
+        return saved.newer_than(self.state.rules) and saved.asked_at not in self._replaced_times
 
     def _end(self, load: Load, state: RuleState) -> None:
         last = self.state
@@ -282,16 +308,20 @@ class BaseRuleStore(Generic[T]):
         return self._cache_ttl - max(0.0, time.time() - saved.asked_at)
 
     def _saved_rules(self, load: Load) -> Optional[Rules]:
-        """The rules in the cache, or None when it has none that can be read."""
+        """The rules in the cache, or None when it has none that can be read.
+
+        A load reads them when it starts or has failed, and again before it saves.
+        """
         if not load.cache_was_read:
-            load.saved = self._read_cache()
+            load.saved = self._read_cache(load)
             load.cache_was_read = True
         return load.saved
 
-    def _read_cache(self) -> Optional[Rules]:
+    def _read_cache(self, load: Load) -> Optional[Rules]:
         try:
             cached = self._cache.get(CACHE_KEY)
         except Exception as error:
+            load.cache_failed = True
             self._warn("Failed to read the rules from the cache: %s", _reason(error))
             return None
         if cached is None:
@@ -393,7 +423,7 @@ def _read_time(stored: object) -> Optional[float]:
         asked_at = float(stored)
     except OverflowError:
         return 0.0
-    return asked_at if math.isfinite(asked_at) else 0.0
+    return asked_at if 0 <= asked_at <= time.time() + CLOCK_TOLERANCE_SECONDS else 0.0
 
 
 class ThreadTurn(Turn):
