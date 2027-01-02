@@ -17,7 +17,7 @@ from zenmanage import AsyncZenmanage, ConfigBuilder, Context, InMemoryCache, Zen
 from zenmanage import async_api_client as async_module
 from zenmanage.api_client import ApiClient
 from zenmanage.async_api_client import AsyncApiClient
-from zenmanage.rule_store import CACHE_KEY
+from zenmanage.rules_cache_key import rules_cache_key
 from zenmanage.usage_queue import UsageQueue
 
 RULES = {
@@ -72,7 +72,7 @@ def server() -> Iterator[UsageServer]:
 
 def _builder(endpoint: str) -> ConfigBuilder:
     cache = InMemoryCache()
-    cache.set(CACHE_KEY, json.dumps(RULES), 60)
+    cache.set(rules_cache_key(endpoint, "srv_test"), json.dumps(RULES), 60)
     return (
         ConfigBuilder.create()
         .with_environment_token("srv_test")

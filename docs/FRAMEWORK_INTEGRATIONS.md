@@ -97,4 +97,4 @@ async def checkout(user_id: str):
 - Build context consistently (same identifier per user) to preserve rollout determinism.
 - Keep one client per process. All managers you get from it share one set of rules, so a copy for each request (`with_context()`) costs nothing extra. Each client loads its own.
 - Prefer defaults for critical kill-switch flags. They are served when the rules can't be loaded and there are none from before.
-- Use the `filesystem` cache if a restart during an outage must not fall back to your defaults. It keeps the last rules for 30 days past the cache TTL.
+- Use the `filesystem` cache or [Redis](../README.md#redis) if a restart during an outage must not fall back to your defaults. It keeps the last rules for 30 days past the cache TTL.

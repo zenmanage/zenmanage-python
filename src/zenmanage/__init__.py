@@ -3,7 +3,15 @@
 from .async_api_client import AsyncApiClient
 from .async_flag_manager import AsyncFlagManager
 from .async_zenmanage import AsyncZenmanage
-from .cache import Cache, FileSystemCache, InMemoryCache, NullCache
+from .cache import (
+    AsyncCache,
+    AsyncRedisCache,
+    Cache,
+    FileSystemCache,
+    InMemoryCache,
+    NullCache,
+    RedisCache,
+)
 from .config import Config, ConfigBuilder
 from .context import Attribute, Context, Value
 from .defaults_collection import DefaultsCollection
@@ -21,7 +29,9 @@ from .zenmanage import Zenmanage
 
 __all__ = [
     "AsyncApiClient",
+    "AsyncCache",
     "AsyncFlagManager",
+    "AsyncRedisCache",
     "AsyncZenmanage",
     "Attribute",
     "Cache",
@@ -38,6 +48,7 @@ __all__ = [
     "InMemoryCache",
     "InvalidRulesError",
     "NullCache",
+    "RedisCache",
     "Value",
     "Zenmanage",
     "ZenmanageError",

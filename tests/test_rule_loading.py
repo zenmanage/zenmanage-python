@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from rule_loading import (
+    CACHE_KEY,
     DAY,
     HOUR,
     Calls,
@@ -31,8 +32,6 @@ from zenmanage import (
     InMemoryCache,
     NullCache,
 )
-
-CACHE_KEY = "zenmanage_rules_v3"
 
 pytestmark = pytest.mark.usefixtures("clock")
 

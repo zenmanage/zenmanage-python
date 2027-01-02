@@ -14,16 +14,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import math
 import os
 import threading
 import time
+from collections.abc import Awaitable, Generator
 from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Callable, Generic, NoReturn, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Generic, NoReturn, Optional, TypeVar, Union
 
-from .cache import Cache
+from .cache import AsyncCache, Cache
 from .errors import FetchRulesError, ZenmanageError
 from .flag import Flag
 from .identifier_hash import IdentifierHash
@@ -32,12 +34,6 @@ from .types import Logger, RulesResponse
 if TYPE_CHECKING:
     from .api_client import ApiClient
     from .async_api_client import AsyncApiClient
-
-# Older releases have keys of their own, because an app that goes back to one must not get what
-# this release saves. 2.2.0 (zenmanage_rules_v2) uses an entry however old it is, and never loads
-# the rules again. Those before it (zenmanage_rules) compare digests of identifiers with raw ones.
-# This release doesn't read their keys either, so the first load after an upgrade asks the API.
-CACHE_KEY = "zenmanage_rules_v3"
 
 # The field of a cache entry with the time the API was asked for the rules, in Unix seconds.
 ASKED_AT_FIELD = "zenmanage_asked_at"
@@ -112,6 +108,9 @@ class Load:
     cache_was_read: bool = False
     # The cache raised, so the load goes on without it.
     cache_failed: bool = False
+    # The cache didn't answer in time. The load leaves it alone from then on, so that it waits for
+    # one time limit and not for one after another.
+    cache_timed_out: bool = False
     saved: Optional[Rules] = None
     # The time in the last known cache entry when the API was asked. Its rules are replaced with
     # what the API answers.
@@ -125,6 +124,35 @@ class Load:
 
 T = TypeVar("T", bound="Turn")
 R = TypeVar("R")
+
+# What a load does, as a generator. It yields each call to the cache and gets the answer, or the
+# error, back. So the code is the same for a cache that answers at once and for one to be awaited.
+Steps = Generator[Callable[[], Any], Any, R]
+
+
+def _advance(
+    steps: Steps[R], answer: Any = None, error: Optional[Exception] = None
+) -> tuple[Optional[Awaitable[Any]], Optional[R]]:
+    """Go on with the steps, until a call to the cache has to be awaited or until they end.
+
+    Returns what to await, and what the steps return when they have ended.
+    """
+    result: Optional[R] = None
+    try:
+        while True:
+            call = steps.send(answer) if error is None else steps.throw(error)
+            error = None
+            try:
+                answer = call()
+            except Exception as raised:
+                error = raised
+            else:
+                if inspect.isawaitable(answer):
+                    return answer, None
+    except StopIteration as end:
+        result = end.value
+    # Not returned in the ``except`` block: an interruption there can crash Python 3.9 and 3.10.
+    return None, result
 
 
 class Turn:
@@ -166,9 +194,16 @@ class Turn:
 class BaseRuleStore(Generic[T]):
     """The state, the cache, and what a load does with its result. Subclasses run the loads."""
 
-    def __init__(self, cache: Cache, cache_ttl: int, logger: Optional[Logger]) -> None:
+    def __init__(
+        self,
+        cache: Union[Cache, AsyncCache],
+        cache_key: str,
+        cache_ttl: int,
+        logger: Optional[Logger],
+    ) -> None:
         self.state = RuleState()
         self._cache = cache
+        self._cache_key = cache_key
         self._cache_ttl = cache_ttl
         self._logger = logger
         # A TTL of 0 or less means that the rules in memory are never due.
@@ -221,12 +256,12 @@ class BaseRuleStore(Generic[T]):
 
     # --- What a load does ---
 
-    def _use_saved_rules(self, load: Load) -> bool:
+    def _use_saved_rules(self, load: Load) -> Steps[bool]:
         """Use the rules in the cache, if they are newer than those in memory and still good."""
         state = self.state
         if load.refresh or state.ask_api:
             return False
-        saved = self._saved_rules(load)
+        saved = yield from self._saved_rules(load)
         if saved is None or not self._is_newer(saved):
             return False
         left = self._time_left(saved)
@@ -235,7 +270,9 @@ class BaseRuleStore(Generic[T]):
         self._end(load, RuleState(saved, time.monotonic() + left, number=load.number))
         return True
 
-    def _use_response(self, load: Load, response: RulesResponse, asked_at: float) -> None:
+    def _use_response(
+        self, load: Load, response: RulesResponse, asked_at: float
+    ) -> Steps[None]:
         rules = self._read_rules(response, asked_at)
         self._end(load, RuleState(rules, time.monotonic() + self._lifetime, number=load.number))
         if self.state.rules is not rules:
@@ -245,15 +282,16 @@ class BaseRuleStore(Generic[T]):
         # Another process can have asked later than this one, and saved its rules while this load
         # waited for its answer. Those stay in the cache, and are used here too.
         load.cache_was_read = load.cache_failed
-        saved = self._saved_rules(load)
+        saved = yield from self._saved_rules(load)
         if saved is not None and self._is_newer(saved):
             left = max(0.0, self._time_left(saved)) if self._cache_ttl > 0 else self._lifetime
             self._end(load, RuleState(saved, time.monotonic() + left, number=load.number))
-        else:
+        elif self.state.rules is rules:
+            # Otherwise another event loop got newer rules while this one waited for the cache.
             self._replaced_entry_time = self._entry_time
-            self._save(response, asked_at)
+            yield from self._save(load, response, asked_at)
 
-    def _use_old_rules(self, load: Load, error: Exception) -> None:
+    def _use_old_rules(self, load: Load, error: Exception) -> Steps[None]:
         """Start the wait after a load that failed, and log it.
 
         The old rules can be the ones in the cache, even if they are past the TTL: when an app
@@ -263,7 +301,7 @@ class BaseRuleStore(Generic[T]):
         state = self.state
         rules = state.rules
         if rules is None or not (load.refresh or state.ask_api):
-            saved = self._saved_rules(load)
+            saved = yield from self._saved_rules(load)
             if saved is not None and self._is_newer(saved):
                 rules = saved
 
@@ -318,21 +356,22 @@ class BaseRuleStore(Generic[T]):
             return self._lifetime
         return self._cache_ttl - max(0.0, time.time() - saved.asked_at)
 
-    def _saved_rules(self, load: Load) -> Optional[Rules]:
+    def _saved_rules(self, load: Load) -> Steps[Optional[Rules]]:
         """The rules in the cache, or None when it has none that can be read.
 
         A load reads them when it starts or has failed, and again before it saves.
         """
         if not load.cache_was_read:
-            load.saved = self._read_cache(load)
+            load.saved = yield from self._read_cache(load)
             load.cache_was_read = True
         return load.saved
 
-    def _read_cache(self, load: Load) -> Optional[Rules]:
+    def _read_cache(self, load: Load) -> Steps[Optional[Rules]]:
         try:
-            cached = self._cache.get(CACHE_KEY)
+            cached = yield lambda: self._cache.get(self._cache_key)
         except Exception as error:
             load.cache_failed = True
+            load.cache_timed_out = _is_timeout(error)
             self._warn("Failed to read the rules from the cache: %s", _reason(error))
             return None
         if cached is None:
@@ -348,21 +387,26 @@ class BaseRuleStore(Generic[T]):
             pass
         return None
 
-    def _save(self, response: RulesResponse, asked_at: float) -> None:
+    def _save(self, load: Load, response: RulesResponse, asked_at: float) -> Steps[None]:
         """Replace the cache entry.
 
         When it can't be written it is deleted and written again, in case the old entry is in the
         way. If that fails too, the cache is left without one, so that a restart asks the API and
-        doesn't bring back rules that were replaced.
+        doesn't bring back rules that were replaced. A cache that doesn't answer in time isn't
+        asked again in the same load.
         """
+        if load.cache_timed_out:
+            return
         lifetime = max(self._cache_ttl, 0) + KEEP_EXPIRED_SECONDS
         try:
             entry = json.dumps({**response, ASKED_AT_FIELD: asked_at})
             try:
-                self._cache.set(CACHE_KEY, entry, lifetime)
-            except Exception:
-                self._cache.delete(CACHE_KEY)
-                self._cache.set(CACHE_KEY, entry, lifetime)
+                yield lambda: self._cache.set(self._cache_key, entry, lifetime)
+            except Exception as error:
+                if _is_timeout(error):
+                    raise
+                yield lambda: self._cache.delete(self._cache_key)
+                yield lambda: self._cache.set(self._cache_key, entry, lifetime)
             self._entry_time = asked_at
         except Exception as error:
             self._warn("Failed to save the rules to the cache: %s", _reason(error))
@@ -428,6 +472,11 @@ def _reason(error: Exception) -> str:
     return str(error) or repr(error)
 
 
+def _is_timeout(error: Exception) -> bool:
+    # asyncio has one of its own before Python 3.11.
+    return isinstance(error, (TimeoutError, asyncio.TimeoutError))
+
+
 def _read_time(stored: object) -> Optional[float]:
     """When a cache entry says the API was asked. A time that makes no sense counts as long ago."""
     if stored is None:
@@ -475,7 +524,7 @@ class RuleStore(BaseRuleStore[ThreadTurn]):
     def __init__(
         self, api_client: ApiClient, cache: Cache, cache_ttl: int, logger: Optional[Logger]
     ) -> None:
-        super().__init__(cache, cache_ttl, logger)
+        super().__init__(cache, api_client.rules_cache_key, cache_ttl, logger)
         self._api_client = api_client
 
     def current(self) -> RuleState:
@@ -539,16 +588,19 @@ class RuleStore(BaseRuleStore[ThreadTurn]):
         return True
 
     def _load(self, load: Load) -> None:
-        if self._use_saved_rules(load):
+        if self._finish(self._use_saved_rules(load)):
             return
         asked_at = time.time()
         load.entry_time_before = self._entry_time
         try:
             response = self._api_client.get_rules()
         except (ZenmanageError, OSError) as error:
-            self._use_old_rules(load, error)
+            self._finish(self._use_old_rules(load, error))
         else:
-            self._use_response(load, response, asked_at)
+            self._finish(self._use_response(load, response, asked_at))
+
+    def _finish(self, steps: Steps[R]) -> Optional[R]:
+        return _advance(steps)[1]
 
 
 class TaskTurn(Turn):
@@ -586,9 +638,13 @@ class AsyncRuleStore(BaseRuleStore[TaskTurn]):
     """
 
     def __init__(
-        self, api_client: AsyncApiClient, cache: Cache, cache_ttl: int, logger: Optional[Logger]
+        self,
+        api_client: AsyncApiClient,
+        cache: Union[Cache, AsyncCache],
+        cache_ttl: int,
+        logger: Optional[Logger],
     ) -> None:
-        super().__init__(cache, cache_ttl, logger)
+        super().__init__(cache, api_client.rules_cache_key, cache_ttl, logger)
         self._api_client = api_client
         # Event loops in several threads can end loads at the same time.
         self._ending = threading.Lock()
@@ -665,7 +721,7 @@ class AsyncRuleStore(BaseRuleStore[TaskTurn]):
             turn.ended = True
 
     async def _load(self, load: Load) -> None:
-        if self._one_at_a_time(self._use_saved_rules, load):
+        if await self._finish(self._use_saved_rules(load)):
             return
         asked_at = time.time()
         load.entry_time_before = self._entry_time
@@ -673,9 +729,21 @@ class AsyncRuleStore(BaseRuleStore[TaskTurn]):
             response = await self._api_client.get_rules()
         # No caller runs the load, so an error that isn't about it can't be meant for one.
         except Exception as error:
-            self._one_at_a_time(self._use_old_rules, load, error)
+            await self._finish(self._use_old_rules(load, error))
         else:
-            self._one_at_a_time(self._use_response, load, response, asked_at)
+            await self._finish(self._use_response(load, response, asked_at))
+
+    async def _finish(self, steps: Steps[R]) -> Optional[R]:
+        """Take the steps of a load, and wait for the cache when it has to be awaited."""
+        awaited, result = self._one_at_a_time(_advance, steps)
+        while awaited is not None:
+            answer, problem = None, None
+            try:
+                answer = await awaited
+            except Exception as error:
+                problem = error
+            awaited, result = self._one_at_a_time(_advance, steps, answer, problem)
+        return result
 
     def _one_at_a_time(self, use: Callable[..., R], *result: Any) -> R:
         """Use the result of a load while no other event loop does."""

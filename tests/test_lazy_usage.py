@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from rule_loading import CACHE_KEY
 
 from zenmanage import (
     AsyncZenmanage,
@@ -27,7 +28,6 @@ from zenmanage import (
 from zenmanage.api_client import ApiClient
 from zenmanage.errors import FetchRulesError
 from zenmanage.flag_manager import FlagManager
-from zenmanage.rule_store import CACHE_KEY
 
 
 def _flag(key: str, **value: Any) -> dict[str, Any]:

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Union
 
 from .async_api_client import FLUSH_TIMEOUT_SECONDS, AsyncApiClient
 from .async_flag_manager import AsyncFlagManager
-from .cache import Cache, FileSystemCache, InMemoryCache, NullCache
+from .cache import AsyncCache, Cache, FileSystemCache, InMemoryCache, NullCache
 from .config import Config
 from .errors import ConfigurationError
 from .rule_engine import RuleEngine
@@ -43,7 +43,7 @@ class AsyncZenmanage:
         await self._flag_manager._rules.stop()
         await self._api_client.aclose(timeout)
 
-    def _create_cache(self, config: Config) -> Cache:
+    def _create_cache(self, config: Config) -> Union[Cache, AsyncCache]:
         if config.custom_cache is not None:
             return config.custom_cache
 

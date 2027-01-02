@@ -1,4 +1,4 @@
-"""Cache protocol for pluggable rules caching backends."""
+"""Cache protocols for pluggable rules caching backends."""
 
 from __future__ import annotations
 
@@ -15,3 +15,17 @@ class Cache(Protocol):
     def delete(self, key: str) -> None: ...
 
     def clear(self) -> None: ...
+
+
+class AsyncCache(Protocol):
+    """A cache for the async client, which awaits it and so goes on with other work meanwhile."""
+
+    async def get(self, key: str) -> Optional[str]: ...
+
+    async def set(self, key: str, value: str, ttl_seconds: int) -> None: ...
+
+    async def has(self, key: str) -> bool: ...
+
+    async def delete(self, key: str) -> None: ...
+
+    async def clear(self) -> None: ...

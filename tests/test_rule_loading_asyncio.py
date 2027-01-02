@@ -16,10 +16,12 @@ from typing import Any, Callable
 
 import pytest
 from rule_loading import (
+    CACHE_KEY,
     GIVE_UP_SECONDS,
     HOUR,
     ApiServer,
     AsyncCalls,
+    AwaitedCache,
     Clock,
     FakeApi,
     ProblemLog,
@@ -36,7 +38,7 @@ from zenmanage import (
     FetchRulesError,
     InMemoryCache,
 )
-from zenmanage.rule_store import CACHE_KEY, AsyncRuleStore, RuleState
+from zenmanage.rule_store import AsyncRuleStore, RuleState
 
 pytestmark = pytest.mark.usefixtures("clock", "no_messages")
 
@@ -739,3 +741,40 @@ def test_defaults_are_served_while_a_load_is_canceled(calls: AsyncCalls) -> None
     api.during_request = cancel
     manager = calls.manager(api, ttl=HOUR).with_defaults(DefaultsCollection.from_dict({"a": "b"}))
     assert [flag.as_string() for flag in calls.all(manager)] == ["b"]
+
+
+class OvertakenCache(AwaitedCache):
+    """One in which a load on another event loop begins and ends while the first one reads it."""
+
+    overtake: Any = None
+
+    async def get(self, key: str) -> Any:
+        answer = await super().get(key)
+        overtake, self.overtake = self.overtake, None
+        if overtake is not None:
+            await asyncio.get_running_loop().run_in_executor(None, overtake)
+        return answer
+
+
+def test_a_load_does_not_save_over_the_newer_rules_of_another_event_loop(
+    calls: AsyncCalls, clock: Clock
+) -> None:
+    saved = InMemoryCache()
+    cache = OvertakenCache(saved)
+    api = FakeApi()
+    manager = AsyncCalls.manager(calls, api, cache=cache)
+
+    def overtake() -> None:
+        clock.advance(5)
+        asyncio.run(manager.refresh_rules())
+
+    def arm() -> None:
+        # The next time the cache is read is after the answer, before the rules are saved.
+        api.during_request = lambda: None
+        cache.overtake = overtake
+
+    api.during_request = arm
+    calls.refresh(manager)
+    assert_colors(calls, managers_of(manager), "2")
+    entry = json.loads(saved.get(CACHE_KEY) or "")
+    assert entry["flags"][0]["target"]["value"]["value"]["string"] == "2"

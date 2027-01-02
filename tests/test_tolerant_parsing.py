@@ -7,6 +7,7 @@ import logging
 from typing import Any, Optional
 
 import pytest
+from rule_loading import CACHE_KEY
 
 from zenmanage import Context
 from zenmanage.async_flag_manager import AsyncFlagManager
@@ -15,7 +16,6 @@ from zenmanage.errors import EvaluationError
 from zenmanage.flag import Flag
 from zenmanage.flag_manager import FlagManager
 from zenmanage.rule_engine import RuleEngine
-from zenmanage.rule_store import CACHE_KEY
 
 USER = Context.single("user", "user-1")
 
@@ -90,6 +90,8 @@ UNREADABLE = {
 
 
 class StubApiClient:
+    rules_cache_key = CACHE_KEY
+
     def __init__(self, flags: list) -> None:
         self.flags = flags
         self.fetches = 0
